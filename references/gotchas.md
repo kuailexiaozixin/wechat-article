@@ -4,21 +4,21 @@
 
 ## A. 凭据与权限
 
-### A1. IP 白名单 — errcode 40164
+### A.1. IP 白名单 — errcode 40164
 **症状：** token 调用返回 `{"errcode":40164,"errmsg":"invalid ip <IP> ... not in whitelist"}`。
 **原因：** 公众号开启了「API 调用 IP 白名单」（设置与开发 → 基本配置 → IP白名单），当前出口 IP 不在名单内。
 **修复：** 把报错里的 IP 加入白名单后重试。出口 IP 会随会话变化——再失败就再读新 IP 再加。
 
-### A2. 凭据处理（安全）
+### A.2. 凭据处理（安全）
 - AppID/AppSecret 只从环境变量读，不硬编码、不写日志。
 - 用户粘贴在对话里的密钥：仅本次会话使用，建议重置 AppSecret（旧 secret 立即失效）。
 
-### A3. 发布权限 — errcode 48001 / 53010
+### A.3. 发布权限 — errcode 48001 / 53010
 **症状（实测）：** 发布接口族（`freepublish/submit`）返回 `{"errcode":48001,"errmsg":"api unauthorized"}`；**`freepublish/batchget`（已发布列表）与 `publish-get`（`freepublish/get`）同样返回 48001**（2025-09 实测）——整个发布接口族对无权限账号都不可用，包括只读的列表查询。
 **原因：** 发布能力接口需要账号权限；个人主体账号、企业主体未认证账号及不支持认证的账号已被回收（2025-07 起）。`draft/*` 草稿接口不受影响。
 **修复：** 判定接口无权限后**不要重试**，引导用户在 公众号后台 → 内容管理 → 草稿箱 手动发布；无权限账号的已发布结果也查不到（`publish-list` 同样 48001），以公众号后台「已发表」页为准。`53010` 为同类发布限制错误。
 
-### A4. access_token 有效期
+### A.4. access_token 有效期
 7200 秒（2 小时）。每次调用现取现用，不长期缓存。一次推送只需取一次 token（token → 封面 → 草稿 一次跑完）。
 
 ## B. 草稿推送
@@ -89,7 +89,7 @@
 - 「首先，X；其次，Y」→「X 是一层；Y 是另一层」或「一方面…另一方面…」
 
 ### D3. AI 味启发式检查（validate 3.4.0 起，WARNING 级）
-`validate_wx_html.py` 新增 WARNING 检查：空洞修辞短语（AI_FLAVOR_PHRASES，4.2.1 起扩充至 50 个；完整措施与改写手法见 Write/references/a5-draft/de-ai-playbook.md）、正文感叹号 >3、最长段落 >120 字、段落平均 >80 字、「其一其二其三」「一是二是三是」编号排比。命中不阻断推送（退出码仍只看 ERROR），但逐项人工确认——空洞修辞与长段是 AI 味最高发点。
+`validate_wx_html.py` 新增 WARNING 检查：空洞修辞短语（AI_FLAVOR_PHRASES，4.2.1 起扩充至 50 个；词表与判据全仓唯一一份在 Write/references/b3-acceptance/scripts/validate_wx_html.py）、正文感叹号 >3、最长段落 >120 字、段落平均 >80 字、「其一其二其三」「一是二是三是」编号排比。命中不阻断推送（退出码仍只看 ERROR），但逐项人工确认——空洞修辞与长段是 AI 味最高发点。
 
 ## E. 环境与编码
 

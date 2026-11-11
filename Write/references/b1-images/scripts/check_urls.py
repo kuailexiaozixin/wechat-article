@@ -65,6 +65,8 @@ def main():
 
     fails = []
     results = {}
+    missing = []
+    leftover = []
     for name, url in mapping.items():
         if not isinstance(url, str) or not url.startswith(("http://", "https://")):
             results[name] = {"status": None, "err": "非 URL"}
@@ -87,11 +89,14 @@ def main():
         missing = sorted(u for u in used if u not in known)
         for u in missing:
             fails.append(("<html>", u, "正文引用但不在 map 中（漏传）"))
+        leftover = sorted(set(re.findall(r'src="(__MMP__:[^"]+)"', html)))
+        for lp in leftover:
+            fails.append(("<html>", lp, "残留占位未回填——B1 尚未完成，进不了 B2"))
 
     if args.json:
         print(json.dumps({"fail": [{"name": n, "url": u, "err": e} for n, u, e in fails],
                           "checked": len(mapping), "results": results,
-                          "html_missing": missing}, ensure_ascii=False))
+                          "html_missing": missing, "html_leftover": leftover}, ensure_ascii=False))
         return 1 if fails else 0
 
     print("=== mmbiz URL 体检：%s（%d 条）===" % (args.map, len(mapping)))
@@ -107,6 +112,8 @@ def main():
                                     io.open(args.html, encoding="utf-8-sig").read())))))
         for u in missing:
             print("  [FAIL] 正文引用但不在 map 中：%s" % u[:90])
+        for lp in leftover:
+            print("  [FAIL] 残留占位未回填：%s" % lp[:90])
     if fails:
         print("[FAIL] %d 项不通过——失效图需重新 uploadimg 换新 URL 后 draft-update 重推。"
               % len(fails))

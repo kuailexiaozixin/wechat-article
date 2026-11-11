@@ -16,6 +16,12 @@ summary: B4 推送草稿箱：验收包核验与指纹链、六接口口径、�
 python Write/references/b4-push/scripts/push_gate.py push \
     --html article.html --acceptance article_acceptance.json \
     --title "<短句>" --digest "<摘要>" [--cover cover.png] [-o push.json] [--dry]
+python Write/references/b4-push/scripts/push_gate.py update \
+    --html article.html --acceptance article_acceptance.json --media <id> \
+    --title "<短句>" --digest "<摘要>" [--cover cover.png] [-o push.json]
+python Write/references/b4-push/scripts/push_gate.py deliver \
+    --html article.html --acceptance article_acceptance.json \
+    --title "<短句>" --digest "<摘要>" [--media <id>] [--manifest manifest.json]
 ```
 
 1. **存在**：`--acceptance` 必填。旧版 `--b5/--b3/--b4` 散装可选参数「漏传就绕过」的问题
@@ -23,11 +29,14 @@ python Write/references/b4-push/scripts/push_gate.py push \
    ≠ 通过）都推不了。
 2. **指纹**：验收包里的 `html_sha256` 必须等于当前 HTML 的 sha256——防止
    「验收的是 A 版、推送的是 B 版」。
-3. **留痕**：推送成功后 `push.json` 落盘 `{"media_id","html","html_sha256","acceptance"}`，
+3. **留痕**：推送成功后 `push.json` 落盘
+   `{"media_id","html","html_sha256","acceptance","overall","pushed_at"}`，
    B5 回读直接消费，media_id 不靠人工复制，哈希成为「改了没重推」的判定基准。
 
-`--dry` 只跑本地核验（验收包 + 指纹 + 参数），不取 token 不发请求。
-`precheck` 子命令只核参数与验收包，不产生草稿。
+`push` 走 `draft-add`（新草稿）；`update` 走 `wx_api.py draft-update`（重推同一篇，含 WAF 501
+自动绕行，绕行后 media_id 会变，输出 `MEDIA_ID_CHANGED`，push.json 记新 id）；`deliver` 在
+push/update 成功后自动接 B5 回读（一条命令走完 B4→B5）。`--dry` 只跑本地核验，不取 token 不发请求；
+`precheck` 子命令只核参数与验收包（含 `--cover` 文件存在性），不产生草稿。
 
 ## 六个接口
 
@@ -84,7 +93,7 @@ python Write/references/b4-push/scripts/push_gate.py push \
 
 ## 已内联的排障结论（溯源 `references/gotchas.md`）
 
-- **token 7200 秒**（A4）：现取现用不缓存；一次推送只取一次（token → 封面 → 草稿一次跑完）。
+- **token 7200 秒**（A.4）：现取现用不缓存；一次推送只取一次（token → 封面 → 草稿一次跑完）。
 - **`40007` 空封面**（B4）：`draft-update` 不带 `--cover` 重推时，`articles.thumb_media_id`
   **省略或空串都判 40007**，报错文案误导为草稿 id 无效——无效的是封面字段。`wx_api.py`
   3.2.1 起自动回读原 thumb 再提交。

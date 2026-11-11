@@ -73,7 +73,11 @@ IMG_JS = """
 () => {
   const bad = [];
   for (const im of document.images) {
-    if (im.complete && im.naturalWidth === 0 && (im.src || '')) bad.push(im.src.slice(0, 100));
+    if (im.complete && im.naturalWidth === 0 && (im.src || '')) {
+      // 5.16.2：外链被拦时允许 background-image 内嵌兜底，不算坏图
+      const bg = getComputedStyle(im).backgroundImage;
+      if (!(bg && bg.startsWith('url('))) bad.push(im.src.slice(0, 100));
+    }
   }
   return { total: document.images.length, bad };
 }
@@ -111,11 +115,13 @@ def qa(html_path, width=390, screenshot=None, image_check=True):
         browser, bname = launch_browser(p)
         try:
             page = browser.new_page(viewport={"width": width, "height": 844})
-            page.goto(url, wait_until="load", timeout=60000)
-            page.wait_for_timeout(1500)
+            # 5.16.2：外链图片可能一直 pending，等 load 会 60s 超时；
+            # 先取 DOM，再单独等图片，坏图判定由 IMG_JS 兜底。
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(2500)
             if image_check:
                 try:
-                    page.wait_for_load_state("networkidle", timeout=20000)
+                    page.wait_for_load_state("networkidle", timeout=10000)
                 except Exception:  # 网络慢不算失败，坏图判定继续
                     pass
             probe = page.evaluate(OVERFLOW_JS, width)

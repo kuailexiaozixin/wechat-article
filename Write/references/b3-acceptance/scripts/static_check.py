@@ -7,7 +7,7 @@
 
     1. 批量 —— 一次扫一个目录/多份 HTML，汇总 ERROR/WARNING 计数
     2. 门禁 —— 把「ERROR=0」变成可接进流水线的一条命令（非零即断）
-    3. 留痕 —— 输出机器可读 JSON，供 B5 人工自查表与交付说明引用
+    3. 留痕 —— 输出机器可读 JSON，供 B3 人工子闸与交付说明引用
 
 用法：
     static_check.py <文件或目录> [...] [--json out.json] [--strict]
@@ -120,7 +120,7 @@ def main():
         rc = 1
         print("  [FAIL] --strict：WARNING 共 %d 条按失败处理" % total_warn)
     if rc == 0:
-        print("[PASS] %d 份全部 ERROR=0，可进 B4 渲染验收（WARNING %d 条待人工确认）"
+        print("[PASS] %d 份全部 ERROR=0，可进 B3 渲染子闸（WARNING %d 条待人工确认）"
               % (len(rows), total_warn))
     else:
         print("[FAIL] 合计 ERROR×%d · WARNING×%d ——修复后重跑，不带错进下一闸"

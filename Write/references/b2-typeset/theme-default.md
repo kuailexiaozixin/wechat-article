@@ -15,6 +15,9 @@
 | 行内代码底/字 | `#F0F2F5` / `#C7254E` | 行内代码 |
 | 图注色 | `#9A9A9A` | 图片下方图注 |
 | 分割线色 | `#D5DCE6` | 文末分隔 |
+| 条目卡片底色 | `#F7F8FA` | 条目卡片容器背景 |
+| 条目卡片副说明色 | `#8A8A8A` | 条目名后的灰色小字 |
+| 条目卡片说明色 | `#555555` | 条目说明行文字 |
 
 ## 组件库（已验证组件，样式与已推送产物逐字一致）
 
@@ -59,7 +62,7 @@
 ### 7. 正文图片（section 包裹居中）
 ```html
 <section style="text-align:center;margin:0 0 6px;">
-  <img src="http://mmbiz.qpic.cn/…" alt="图注文字" style="max-width:100%;border-radius:10px;display:block;margin:0 auto;">
+  <img src="https://mmbiz.qpic.cn/…" alt="图注文字" style="max-width:100%;border-radius:10px;display:block;margin:0 auto;">
 </section>
 ```
 注：img 必须用 `<section style="text-align:center">` 包裹强制居中。img 是内联元素，单独写 `margin:0 auto` 在微信端不可靠（实测偏左，批量改为 section 包裹后居中）。
@@ -74,13 +77,22 @@
 <p style="border:none;border-top:1px solid #D5DCE6;margin:22px 0;">&nbsp;</p>
 ```
 
+### 10. 条目卡片（表格的微信安全替代）
+```html
+<section style="margin:0 0 12px;padding:12px 16px;background:#F7F8FA;border-left:4px solid #B08D3E;border-radius:6px;">
+  <p style="margin:0 0 6px;font-size:16px;color:#1F3864;font-weight:bold;line-height:1.6;">条目名<span style="color:#8A8A8A;font-weight:normal;font-size:14px;">　副说明</span></p>
+  <p style="margin:0;font-size:15px;color:#555555;line-height:1.7;">条目说明文字</p>
+</section>
+```
+注：条目名 16px 加粗深蓝，副说明灰色小字（可选），说明行 15px 灰。需「表格」语义时，表头写成一行提示句、表体用卡片逐条列出；数据列多、必须保持行列结构的，改用图片表格（B1 的 `gen_table.py`，选型见 `wx-html-templates.md`）。
+
 ## 使用约定
 
 - 开篇默认组合是「大标题 → 装饰线 → 引言段」，章节标题默认用「一、二、三…」中文序号——这是**默认值不是配额**：内容不需要分章时不硬分，非序号小标题用 h2 组件的变体（去掉序号）即可，不得为凑齐「一二三」把一段拆成三段。
-- 组件按内容需要取用，不追求九个组件都用上：没有代码就不出现代码块，没有图就不出现图注与分隔线。**为使用某组件而补写内容是本主题最禁止的用法**（会同时触发排版注水与 AI 味）。
+- 组件按内容需要取用，不追求十个组件都用上：没有代码就不出现代码块，没有图就不出现图注与分隔线。**为使用某组件而补写内容是本主题最禁止的用法**（会同时触发排版注水与 AI 味）。
 - 图注文字格式「图 N 说明」按文章内序号递增；只在真有配图时编号。
 - 封面每篇更换（几何构图、2.35:1 宽构图，标题/副标题文字可选），**不属于**本文档组件，见 Write 主规范。
-- 引用框、药丸标签、条目卡片等组件**未纳入本主题**（既有产物中未出现过），需要时先按同目录 `wx-html-templates.md` 的模板设计验证一轮，再加入本文档，不得凭空使用。
+- 引用框、药丸标签等组件**未纳入本主题**（既有产物中未出现过），需要时先按同目录 `wx-html-templates.md` 的模板设计验证一轮，再加入本文档，不得凭空使用。条目卡片已并入（组件 10）。
 
 ## 与校验的关系
 

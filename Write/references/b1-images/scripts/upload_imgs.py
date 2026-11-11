@@ -51,18 +51,45 @@ _spec.loader.exec_module(wx)
 
 
 def parse(argv):
-    html, imgs, outmap = None, [], None
+    html, imgs, outmap, manifest, img_root = None, [], None, None, None
     i = 0
     while i < len(argv):
         if argv[i] == "--html" and i + 1 < len(argv):
             html = argv[i + 1]; i += 2
         elif argv[i] == "--map" and i + 1 < len(argv):
             outmap = argv[i + 1]; i += 2
+        elif argv[i] == "--manifest" and i + 1 < len(argv):
+            manifest = argv[i + 1]; i += 2
+        elif argv[i] == "--img-root" and i + 1 < len(argv):
+            img_root = argv[i + 1]; i += 2
         elif argv[i] == "--img":
             i += 1
         else:
             imgs.append(argv[i]); i += 1
-    return html, imgs, outmap
+    return html, imgs, outmap, manifest, img_root
+
+def manifest_need(manifest, img_root):
+    """把清单里 kind=正文图（非 cover）且 tool!=none 的 filename 落盘路径收集起来。"""
+    if not manifest:
+        return []
+    if not os.path.isfile(manifest):
+        print("ERR manifest 不存在：%s" % manifest, file=sys.stderr); sys.exit(2)
+    try:
+        data = json.loads(open(manifest, encoding="utf-8-sig").read())
+    except Exception as e:  # noqa: BLE001
+        print("ERR manifest 不是合法 JSON：%s" % e, file=sys.stderr); sys.exit(2)
+    root = img_root or os.path.dirname(os.path.abspath(manifest))
+    need = []
+    for fig in data.get("figures", []):
+        if fig.get("kind", "body") == "cover":
+            continue  # 封面走 wx_api.py cover 单独上传
+        if fig.get("tool") == "none":
+            continue
+        fn = fig.get("filename")
+        if not fn:
+            continue
+        need.append(os.path.normpath(os.path.join(root, fn)))
+    return need
 
 
 def upload_with_retry(token, path):
@@ -86,10 +113,11 @@ def main():
     if "--help" in argv or "-h" in argv:
         print(__doc__)
         return
-    html, imgs, outmap = parse(argv)
-    if not html and not imgs:
+    html, imgs, outmap, manifest, img_root = parse(argv)
+    if not html and not imgs and not manifest:
         print(__doc__); sys.exit(1)
     need = set(imgs)
+    need.update(manifest_need(manifest, img_root))
     if html:
         src = open(html, encoding="utf-8").read()
         base = os.path.dirname(os.path.abspath(html))
@@ -97,6 +125,8 @@ def main():
             url = m.group(1)
             if url.startswith(("http://", "https://")):
                 continue  # 已是 mmbiz 或外链，跳过
+            if url.startswith("__MMP__:"):
+                continue  # A3 占位（交 fill_placeholders.py 回填），不当作本地路径 WARN
             full = os.path.normpath(os.path.join(base, url))
             if os.path.exists(full):
                 need.add(full)
@@ -146,6 +176,9 @@ def main():
     for p in sorted(need):
         j = upload_with_retry(token, p)
         url = (j or {}).get("url", "")
+        # 5.16.2：微信 API 返回 http，安全预览页会按混合内容拦掉，统一升 https
+        if url.startswith("http://"):
+            url = "https://" + url[len("http://"):]
         if url:
             mapping[os.path.basename(p)] = url  # 键统一为 basename，写作排版按图名命中即换 URL
             print(os.path.basename(p), "->", url[:80])

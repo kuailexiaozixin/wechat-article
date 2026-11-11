@@ -76,7 +76,7 @@ def _load_launch_browser():
     spec.loader.exec_module(mod)
     if not hasattr(mod, "launch_browser"):
         raise SystemExit("ERR render_mermaid.py 未提供 launch_browser()——本脚本依赖其 fallback 链。")
-    return mod.launch_browser
+    return mod.launch_browser, getattr(mod, "crop_whitespace", None)
 
 
 def _cell_html(spec, cls=None):
@@ -179,7 +179,7 @@ def main():
               file=sys.stderr)
         return 1
 
-    launch_browser = _load_launch_browser()
+    launch_browser, crop_ws = _load_launch_browser()
     ok = 0
     with sync_playwright() as p:
         browser, browser_name = launch_browser(p)
@@ -193,6 +193,8 @@ def main():
                                      + html + '</div>', wait_until="domcontentloaded")
                     page.wait_for_timeout(250)
                     page.locator("#wrap").screenshot(path=out, timeout=30000)
+                    if crop_ws:
+                        crop_ws(out)
                     print("OK", spec["out"], "->", out, "(%s)" % browser_name)
                     ok += 1
                 finally:

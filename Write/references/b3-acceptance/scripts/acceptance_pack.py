@@ -11,6 +11,9 @@
   指纹冻结 —— 对 HTML 原始字节算 sha256 写入验收包；B4 推送前比对此值，
               B5 回读时用推送记录里的哈希替代 mtime 判断「改了没重推」。
 
+可选开关：--strict（WARNING 也判失败，对外发布建议开）；
+         --no-image-check（离线环境跳过渲染子闸的坏图检测）。
+
 产物 acceptance.json 是 B4 推送的**唯一**前置输入——散装三参数时代「漏传就绕过」的问题
 从接口上消除。overall 语义：
   PASS     三子闸全绿（渲染子闸必须真跑过，PENDING 不算绿）
@@ -30,6 +33,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# 图数一致性：数带 mmbiz src 的 <img> 标签（见 gate_figcount 说明）
+IMG_MMBIZ_TAG = re.compile(r'<img[^>]*\bsrc\s*=\s*["\'][^"\']*mmbiz\.qpic\.cn', re.I)
+
 
 def _load_validate():
     path = os.path.join(HERE, "validate_wx_html.py")
@@ -41,20 +47,23 @@ def _load_validate():
     return mod.validate
 
 
-def gate_static(html_path, html_text):
+def gate_static(html_path, html_text, strict=False):
     validate = _load_validate()
     errors, warnings, checker = validate(html_text, html_path)
-    return {"status": "PASS" if not errors else "FAIL",
+    bad = bool(errors) or (strict and bool(warnings))
+    return {"status": "FAIL" if bad else "PASS", "strict": strict,
             "errors": errors, "warnings": warnings,
             "counts": {"img": checker.n_img, "p": checker.n_p, "section": checker.n_section}}
 
 
-def gate_render(html_path):
+def gate_render(html_path, no_image_check=False):
     qa = os.path.join(HERE, "qa_mobile.py")
     if not os.path.isfile(qa):
         return {"status": "PENDING", "reason": "找不到 qa_mobile.py（%s）" % qa}
-    p = subprocess.run([sys.executable, qa, html_path, "--json"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    cmd = [sys.executable, qa, html_path, "--json"]
+    if no_image_check:
+        cmd.append("--no-image-check")
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     data = None
     for line in (p.stdout or "").splitlines():
         line = line.strip()
@@ -91,7 +100,10 @@ def gate_manual(signoff_path):
 
 
 def gate_figcount(html_text, manifest_path):
-    n = len(re.findall(r"mmbiz\.qpic\.cn", html_text))
+    # 数「带 mmbiz src 的 <img> 标签」，不是「域名字符串出现次数」——后者在正文里
+    # 出现该域名（如代码示例）时会多算，与实际正文图数不符。
+    # 断点修复：图数不符时输出 missing=[fXX]，指回 B1/B2 哪张图漏替换，而非只报数字差。
+    n = len(IMG_MMBIZ_TAG.findall(html_text))
     if not manifest_path:
         return {"status": "PENDING", "reason": "未提供 --manifest，图数一致性未核（mmbiz×%d）" % n,
                 "mmbiz_imgs": n}
@@ -102,8 +114,39 @@ def gate_figcount(html_text, manifest_path):
         return {"status": "FAIL", "mmbiz_imgs": n, "expect": 0,
                 "reason": "清单里没有正文图——无正文图时不要传 --manifest"}
     ok = n == len(body)
-    return {"status": "PASS" if ok else "FAIL", "mmbiz_imgs": n, "expect": len(body),
-            "reason": "" if ok else "清单 %d 张正文图，HTML 里 mmbiz×%d——漏图或清单虚报" % (len(body), n)}
+    missing = []
+    if not ok:
+        # 按 manifest 的 body 图顺序，HTML 里应出现 n 个 mmbiz <img>；
+        # 若实际图数 < 清单数，把"按位置可能漏替的图"报出（filename 集合差）。
+        # 这里无法精确到"第几张漏了"（HTML 未带 filename 注释），故报出清单里全部
+        # 正文图 filename，提示回 B2 embed 核对哪个占位符没换成 mmbiz URL。
+        if n < len(body):
+            missing = [f.get("filename") or f.get("id") for f in body]
+    result = {"status": "PASS" if ok else "FAIL", "mmbiz_imgs": n, "expect": len(body),
+              "reason": "" if ok else "清单 %d 张正文图，HTML 里 mmbiz×%d——漏图或清单虚报" % (len(body), n)}
+    if missing:
+        result["missing_candidates"] = missing
+        result["hint"] = "HTML 图数少于清单：回 B2 查哪些 __MMP__ 占位符没被 embed 替换成 mmbiz URL"
+    return result
+
+
+def gate_artifact_unique(html_path):
+    """产物唯一性：稿件目录里只能有一份 wx-HTML（单文件铁律的机器判据）。
+
+    委托同目录 check_single_artifact.py，不重复实现判据。B4 推送以本验收包为唯一
+    前置输入，所以「多生成一份本地预览版」在这里会被拦下，而不是靠人记住规范。
+    """
+    script = os.path.join(HERE, "check_single_artifact.py")
+    if not os.path.isfile(script):
+        return {"status": "PENDING", "reason": "找不到 check_single_artifact.py"}
+    directory = os.path.dirname(os.path.abspath(html_path))
+    proc = subprocess.run(
+        [sys.executable, script, "--dir", directory,
+         "--main", os.path.basename(html_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    status = {0: "PASS", 1: "FAIL", 2: "PENDING"}.get(proc.returncode, "FAIL")
+    detail = (proc.stdout or proc.stderr or "").strip()[:400]
+    return {"status": status, "reason": "" if status == "PASS" else detail}
 
 
 def cmd_pack(args):
@@ -114,10 +157,11 @@ def cmd_pack(args):
     html_text = raw.decode("utf-8", errors="replace")
     sha = hashlib.sha256(raw).hexdigest()
 
-    gates = {"static": gate_static(args.html, html_text),
-             "render": gate_render(args.html),
+    gates = {"static": gate_static(args.html, html_text, strict=args.strict),
+             "render": gate_render(args.html, no_image_check=args.no_image_check),
              "manual": gate_manual(args.signoff),
-             "figcount": gate_figcount(html_text, args.manifest)}
+             "figcount": gate_figcount(html_text, args.manifest),
+             "artifact_unique": gate_artifact_unique(args.html)}
 
     statuses = [g["status"] for g in gates.values()]
     if "FAIL" in statuses:
@@ -154,6 +198,9 @@ def main(argv=None):
     ap.add_argument("--manifest")
     ap.add_argument("--signoff")
     ap.add_argument("--screenshot", help="仅留痕：人工看过的截图路径（核验在签字 json 里）")
+    ap.add_argument("--strict", action="store_true", help="WARNING 也判失败（对外发布建议开）")
+    ap.add_argument("--no-image-check", action="store_true",
+                    help="离线环境跳过渲染子闸的坏图检测（其判据仍在 B3 渲染子闸，此处只关联网那项）")
     ap.add_argument("-o", "--out")
     a = ap.parse_args(argv)
     return cmd_pack(a)

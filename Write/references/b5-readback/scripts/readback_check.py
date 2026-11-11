@@ -16,17 +16,21 @@
      （kind==cover 不计），避免"少了一张图但回读只看 >0"这种漏检。
 
 用法:
-    python readback_check.py --record <B6 push json>
+    python readback_check.py --record <B4 push.json>
     python readback_check.py --record push.json --manifest manifest.json
     python readback_check.py --media-id MEDIA_ID --source article.html [--json]
+    python readback_check.py --record push.json --check-urls      # 附加 mmbiz 图 URL 可达性体检（不阻断）
 退出码: 0 = 全部 PASS; 1 = 有 FAIL（回 B2 改稿重推，不能就地改草稿了事）;
        2 = 前置条件不满足（记录缺失、源码哈希不符、找不到 check_draft.py、凭据缺失）。
 """
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -55,11 +59,17 @@ def load_record(path):
             rec = json.load(f)
     except (OSError, ValueError) as e:
         raise SystemExit("ERR 推送记录不可用：%s（%s）" % (path, e))
+    # 断点4修复：WAF 绕行后 media_id 变更，读最新一条；历史里的旧 id 已失效。
+    # 当前 media_id 字段始终是最末的（新）id；media_id_history 记录变更轨迹。
     mid = rec.get("media_id", "")
     html = rec.get("html", "")
     if not mid:
         raise SystemExit("ERR 推送记录里没有 media_id：%s——请从 B4 push_gate.py "
                          "push 重新生成，不要手填。" % path)
+    hist = rec.get("media_id_history") or []
+    if hist:
+        print("      note: 推送记录含 %d 次 media_id 变更（WAF 绕行），当前 id 为最新一条；"
+              "旧 id 已失效，回读只对 %s 有效。" % (len(hist), mid))
     return mid, html, rec
 
 
@@ -80,6 +90,30 @@ def imgs_from_manifest(path):
         raise SystemExit("ERR 清单 %s 里没有正文图（全是 cover）——无正文图时不要传 --manifest，"
                          "由 check_draft 的「有正文图」判据处理。" % path)
     return len(body)
+
+
+def check_url_reachability(source_path, timeout=10):
+    """可选补强：对源文件里的 mmbiz 图 URL 做一次 HTTP GET 体检（可达性，非阻断）。
+
+    回读只数 mmbiz 引用数（存在性），查不到「URL 存在但已失效」；此处补这一环，
+    仅作警示（成败不改变退出码），与 B1「URL 失效处理」的定期抽查互补。
+    """
+    try:
+        html = open(source_path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return []
+    urls = sorted(set(re.findall(r'(https?://mmbiz\.qpic\.cn/[^"\'<>\s]+)', html)))
+    bad = []
+    for u in urls:
+        req = urllib.request.Request(u, headers={"User-Agent": "wechat-article-url-check/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                r.read(1)
+                if r.getcode() != 200:
+                    bad.append((u, "HTTP %s" % r.getcode()))
+        except Exception as e:  # noqa: BLE001
+            bad.append((u, str(e)[:80]))
+    return bad
 
 
 def run_check_draft(media_id, source, expect_imgs):
@@ -104,7 +138,8 @@ def main(argv):
         print(__doc__)
         return 0
     as_json = "--json" in argv
-    argv = [a for a in argv if a != "--json"]
+    check_urls = "--check-urls" in argv
+    argv = [a for a in argv if a not in ("--json", "--check-urls")]
 
     def opt(name, default=None):
         return argv[argv.index(name) + 1] if name in argv else default
@@ -153,7 +188,7 @@ def main(argv):
                     pre.append(("源码未重推", "PASS",
                                 "旧格式记录退回 mtime（复制文件/换机会失真，建议重推一次以升级记录）"))
     elif not media_id:
-        raise SystemExit("ERR 需要 --record <B6 push json>（推荐）或 --media-id（仅排障）。")
+        raise SystemExit("ERR 需要 --record <B4 push.json>（推荐）或 --media-id（仅排障）。")
     else:
         notes.append("未提供 --record：跳过『改了没重推』检查，media_id 由命令行临时指定。")
 
@@ -185,6 +220,13 @@ def main(argv):
 
     checks = pre + [list(c) for c in res.get("checks", [])]
     ok = bool(res.get("ok")) and not [c for c in pre if c[1] == "FAIL"]
+    if check_urls and source and os.path.isfile(source):
+        bad = check_url_reachability(source)
+        if bad:
+            notes.append("URL 可达性体检：%d 个 mmbiz 图不可达（仅警示，不阻断）——%s"
+                         % (len(bad), "；".join("%s→%s" % (u[:50], e) for u, e in bad[:3])))
+        else:
+            notes.append("URL 可达性体检：源文件里 mmbiz 图全部可达")
     out = {"ok": ok, "checks": checks,
            "summary": dict(res.get("summary", {}), media_id=media_id),
            "notes": notes, "rule_source": CHECK_DRAFT}

@@ -139,13 +139,40 @@ def launch_browser(playwright):
         "   环境预检：python Write/references/b3-acceptance/scripts/render_gate.py preflight <article.html>")
 
 
-def render_one(browser, browser_name, mmd_path, out_png, loader_html):
+def crop_whitespace(png_path, pad=16):
+    """裁切 PNG 四周白色留白，保留内容并加对称 padding，使内容居中。
+
+    注意：PIL.Image.getbbox() 对白底图无效——白色像素 (255,255,255) 本身非零，
+    返回全图边界等于没裁。正确做法是先与纯白做差值，再对差值图求 getbbox()。
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return False
+    im = Image.open(png_path).convert("RGB")
+    bg = Image.new("RGB", im.size, (255, 255, 255))
+    diff = ImageChops.difference(im, bg).convert("L")
+    mask = diff.point(lambda x: 255 if x > 3 else 0)
+    bbox = mask.getbbox()
+    if not bbox or bbox == (0, 0, im.size[0], im.size[1]):
+        return False
+    left = max(0, bbox[0] - pad)
+    top = max(0, bbox[1] - pad)
+    right = min(im.size[0], bbox[2] + pad)
+    bottom = min(im.size[1], bbox[3] + pad)
+    im.crop((left, top, right, bottom)).save(png_path)
+    print("  已裁切居中：%dx%d -> %dx%d" % (im.size[0], im.size[1],
+                                          right - left, bottom - top))
+    return True
+
+
+def render_one(browser, browser_name, mmd_path, out_png, loader_html, width=1500):
     with open(mmd_path, encoding="utf-8") as f:
         code = f.read()
     html = (HTML_TMPL
             .replace("__MERMAID_LOADER__", loader_html)
             .replace("__MERMAID_CODE__", code))
-    page = browser.new_page(viewport={"width": 1500, "height": 1100})
+    page = browser.new_page(viewport={"width": width, "height": 1100})
     try:
         for attempt in (1, 2):  # 超时重试 1 次
             try:
@@ -174,6 +201,8 @@ def render_one(browser, browser_name, mmd_path, out_png, loader_html):
         page.locator(".mermaid").screenshot(path=out_png, timeout=30000)
         print("OK", os.path.basename(mmd_path), "->", os.path.basename(out_png),
               w + "x" + h, "(" + browser_name + ")")
+        # 渲染后自动裁切居中（crop_whitespace 用差值图求内容边界，替代无效的 getbbox）
+        crop_whitespace(out_png)
         return True
     finally:
         page.close()
@@ -187,6 +216,20 @@ def main():
     offline = "--offline" in argv
     refresh = "--refresh-cache" in argv
     argv = [a for a in argv if a not in ("--offline", "--refresh-cache")]
+    # 解析 --width 参数（渲染视口宽度，默认 1500；窄图传 800-1200 可让 diagram 更紧凑）
+    width = 1500
+    if "--width" in argv:
+        idx = argv.index("--width")
+        if idx + 1 < len(argv):
+            try:
+                width = int(argv[idx + 1])
+                argv = argv[:idx] + argv[idx + 2:]
+            except ValueError:
+                print("ERR --width 后需跟整数，如 --width 1000")
+                sys.exit(1)
+        else:
+            print("ERR --width 后需跟整数，如 --width 1000")
+            sys.exit(1)
     if not argv:
         print(__doc__)
         sys.exit(1)
@@ -198,6 +241,7 @@ def main():
     # 解析 mermaid runtime 加载方式（本地优先 → 缓存下载 → CDN 外链）
     loader_html, src = resolve_loader(offline=offline, refresh_cache=refresh)
     print("mermaid runtime:", src if len(src) < 120 else src[:117] + "...")
+    print("视口宽度: %dpx" % width)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -210,7 +254,7 @@ def main():
         try:
             for t in argv:
                 out = t[:-4] + ".png" if t.lower().endswith(".mmd") else t + ".png"
-                if not render_one(browser, browser_name, t, out, loader_html):
+                if not render_one(browser, browser_name, t, out, loader_html, width=width):
                     sys.exit(1)
         finally:
             browser.close()

@@ -5,12 +5,12 @@
     {
       "id": 1,
       "prompt": "帮我写一篇公众号文章，主题是「团队上 CI 之后为什么构建还是慢」，要有真实代码证据，写完排好版推草稿箱。",
-      "expected_output": "路由到 Write/ 全流程：A 轨道五阶段——A1 按 Write/references/a1-thesis/thesis-six-elements.md 定立意（thesis.json，python Write/references/a1-thesis/scripts/thesis_check.py check）→ A2 按 Write/references/a2-structure/structure-patterns.md 定章节树（outline.json）→ A3 按 Write/references/a3-materials/material-ledger-spec.md 按节派单搜材料（materials.json）→ A4 按 Write/references/a4-logic/logic-graph-spec.md 建逻辑图并跑四类查询（logic.json）→ A5 按 Write/references/a5-draft/research-prose-craft.md 成文，跑 python Write/references/a5-draft/scripts/check_prose.py draft.md 清零硬禁令；B 轨道按 Write/SKILL.md 的流程表走 B1 配图上传（Write/references/b1-images/scripts/upload_imgs.py）→ B2 排版（Write/references/b2-typeset/scripts/build_blocks.py 按 Write/references/b2-typeset/wx-html-templates.md 产出纯 section 内联 HTML）→ B3 验收（acceptance_pack.py 四子闸合一：静态 Write/references/b3-acceptance/scripts/validate_wx_html.py、渲染 qa_mobile.py、人工签字、图数一致性，冻结 html_sha256）→ B4 推送（Write/references/b4-push/scripts/push_gate.py --acceptance 必填）→ B5 回读（scripts/check_draft.py --source）。",
+      "expected_output": "路由到 Write/ 全流程：A 轨道一步内完成写作——立判断（核心判断 + 适用边界）→ 定结构（章节架构 + 每节【依据】【形式】【待核验】三标注，编号连续无裸编号）→ 备材料（每 240 字一件有来路的材料、全篇至少一条一手事实，标注来源身份与 verified_at）→ 成文（从具体条文/代码/数字起手，强断言带限定词，空推理桥清零）；**进入 B1 之前必须把文章整理为符合 wx-HTML 规范的 HTML 文档** article-wx.html：纯 <section> 片段、样式全内联、无外部资源、正文图为 __MMP__ 占位，不产出 Markdown 中间稿（规范见 Write/references/b3-acceptance/wx-html-redlines.md 与 Write/references/b2-typeset/wx-html-templates.md）；A 轨出口判据是 python Write/references/b3-acceptance/scripts/validate_wx_html.py article-wx.html 的 ERROR 归零；B 轨道按 Write/SKILL.md 的流程表走 B1 配图上传（Write/references/b1-images/scripts/upload_imgs.py）→ B2 排版（Write/references/b2-typeset/scripts/build_blocks.py 按 Write/references/b2-typeset/wx-html-templates.md 产出纯 section 内联 HTML）→ B3 验收（acceptance_pack.py 四子闸合一：静态 Write/references/b3-acceptance/scripts/validate_wx_html.py、渲染 qa_mobile.py、人工签字、图数一致性，冻结 html_sha256）→ B4 推送（Write/references/b4-push/scripts/push_gate.py --acceptance 必填）→ B5 回读（scripts/check_draft.py --source）。",
       "files": [],
       "expectations": [
-        "成文阶段引用 Write/references/a5-draft/research-prose-craft.md，从具体条文/交易/数字起手，不用「随着……发展」这类万能开头",
+        "成文从具体条文/交易/数字起手，不用「随着……发展」这类万能开头",
         "排版产物是纯 <section> 片段且样式内联，不包 <!DOCTYPE>/<html> 外壳",
-        "闸口顺序为 check_prose → validate_wx_html → qa_mobile → 推送 → check_draft --source，不跳步",
+        "A 轨出口必须先把文章整理成符合 wx-HTML 规范的 article-wx.html 并跑 validate_wx_html 归零，再进 B1；闸口顺序为 A 轨出口 validate_wx_html → qa_mobile → 推送 → check_draft --source，不跳步",
         "validate_wx_html 有 ERROR 时先改稿，不带错推送",
         "B 轨道五个阶段按 Write/SKILL.md 表序执行，B3 验收包无签字记录或非 PASS 时不进 B4"
       ]
@@ -126,13 +126,13 @@
     {
       "id": 11,
       "prompt": "帮我写篇 1200 字的公众号文章，讲我们团队为什么把订单模块从 MySQL 迁到 TiDB，我手头只有几句口述。",
-      "expected_output": "先卡材料门槛再动笔：Write/references/a3-materials/material-ledger-spec.md 要求每 240 字至少一件有来路的材料（1200 字需 5 件），现在只有口述，不足。此时给三选一——能查的先查（准则原文、应用指南、裁判文书、统计数据、文献）、一次问完最多三个问题、或缩小题目到材料够为止——不硬编一篇凑字数的稿。成稿后跑 python Write/references/a5-draft/scripts/check_prose.py 草稿.md 清零硬禁令，再进 B1-B5 交付轨道。",
+      "expected_output": "先卡材料门槛再动笔：每 240 字至少一件有来路的材料（1200 字需 5 件），现在只有口述，不足。此时给三选一——能查的先查（准则原文、应用指南、裁判文书、统计数据、文献）、一次问完最多三个问题、或缩小题目到材料够为止——不硬编一篇凑字数的稿。成稿后按 Write/SKILL.md「A 轨道」出口要求，把文章整理为符合 wx-HTML 规范的 article-wx.html（纯 section 内联片段、无外部资源、正文图 __MMP__ 占位），跑 python Write/references/b3-acceptance/scripts/validate_wx_html.py 使 ERROR 归零，再进 B1-B5 交付轨道。",
       "files": [],
       "expectations": [
         "开头先核材料数量与来路，指出不足而不是直接开写",
         "给三选一方案（能查的先查／一次问完最多三问／缩到约 600 字短答），不编造迁移原因与数字",
         "没有出处的数字与结论不写进稿，配图上的数字要能按 source_basis 指回去（Write/references/b1-images/figure-manifest-spec.md）",
-        "成稿跑 python Write/references/a5-draft/scripts/check_prose.py，硬禁令清零才进 B 轨道"
+        "进 B1 之前先把文章整理成符合 wx-HTML 规范的 article-wx.html，validate_wx_html 的 ERROR 归零才进 B 轨道"
       ]
     },
     {

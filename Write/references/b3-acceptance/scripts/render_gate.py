@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B4 渲染 · 390px 真机渲染的调用、留痕与截图核对。
+"""B3 渲染子闸 · 390px 真机渲染的调用、留痕与截图核对。
 
 **不重新实现渲染判据**。渲染层唯一实现是同目录的 `qa_mobile.py`
 （横向溢出 / display:table*|grid / 坏图 / 整页截图）。本脚本管 qa_mobile 不管的三件事：
@@ -8,7 +8,7 @@
                   把「跑不起来」和「跑了但没过」分开报，避免把环境问题读成内容问题
     run        —— 调 qa_mobile --json，落盘结构化结果 + 记录截图路径与尺寸
     review     —— 核对截图本身（存在、非空、宽 == 目标宽、高度合理），
-                  并汇总「人工该看截图的哪几处」——这是 B5 的输入
+                  并汇总「人工该看截图的哪几处」——这是 B3 人工子闸的输入
 
 为什么截图也要核：`qa_mobile` 的退出码只覆盖像素与 computed style 的可测项。
 截图没落盘、只有半屏、宽度和 --width 不一致，都不会反映在退出码里，
@@ -20,18 +20,31 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QA_NAME = "qa_mobile.py"
+# 浏览器检测：先按 PATH 找（跨平台），再退回标准安装路径（Windows 兜底）。
 BROWSERS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
 ]
+
+
+def _find_browser():
+    for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return next((b for b in BROWSERS if os.path.isfile(b)), None)
 
 
 def find_ref_script(name):
@@ -74,18 +87,18 @@ def cmd_preflight(args):
     except ImportError:
         fails.append("未安装 playwright —— qa_mobile 无法启动浏览器；"
                      "按本机 uv 规则装到 D:\\Python，勿用灵犀内置 python-env")
-    found = next((b for b in BROWSERS if os.path.isfile(b)), None)
+    found = _find_browser()
     if found:
         notes.append("可启动的浏览器：%s" % found)
     else:
-        warns.append("未在标准路径找到 Edge/Chrome；qa_mobile 会退到 Playwright 默认 "
+        warns.append("未在 PATH 或标准路径找到 Edge/Chrome；qa_mobile 会退到 Playwright 默认 "
                      "Chromium，若也没装则整体失败（环境未满足，非稿件问题）")
     if args.html:
         if not os.path.isfile(args.html):
             fails.append("待渲染文件不存在：%s" % args.html)
         else:
             src = io.open(args.html, encoding="utf-8", errors="replace").read()
-            local = [u for u in __import__("re").finditer(r'src="([^"]+)"', src)
+            local = [u for u in re.finditer(r'src="([^"]+)"', src)
                      if not u.group(1).startswith(("http://", "https://", "data:"))]
             if local:
                 fails.append("仍有 %d 处本地图片路径——B4 的坏图检测会因此全红，"
@@ -93,7 +106,7 @@ def cmd_preflight(args):
             if not args.allow_offline and "mmbiz.qpic.cn" in src:
                 notes.append("含 mmbiz 图：需联网，否则 naturalWidth==0 会被判坏图；"
                              "离线跑请加 --no-image-check（本脚本会转记 SKIP）")
-    print("=== B4 渲染前置体检 ===")
+    print("=== B3 渲染子闸前置体检 ===")
     for x in fails:
         print("  [FAIL]", x)
     for x in warns:
@@ -148,11 +161,11 @@ def cmd_run(args):
                   ensure_ascii=False, indent=1)
         print("saved ->", args.out)
     passed = proc.returncode == 0
-    print("=== B4 渲染结果（判据源 qa_mobile.py，未改写）===")
+    print("=== B3 渲染子闸结果（判据源 qa_mobile.py，未改写）===")
     print(json.dumps(data, ensure_ascii=False, indent=1)[:1500])
     print("qa_mobile 退出码 = %d → %s" % (proc.returncode, "PASS" if passed else "FAIL"))
     if not passed:
-        print("[FAIL] 渲染层未过 —— 回 B2 改布局（不是改文案），修完重跑 B3+B4")
+        print("[FAIL] 渲染层未过 —— 回 B2 改布局（不是改文案），修完重跑 B3")
     return 0 if passed else 1
 
 
@@ -199,7 +212,7 @@ def cmd_review(args):
     if fails:
         print("[FAIL] 截图证据不成立 —— 重跑 qa_mobile，不要跳过观感确认")
         return 1
-    print("[PASS] 截图证据成立，转 B5 人工自查")
+    print("[PASS] 截图证据成立，转 B3 人工子闸")
     return 0
 
 

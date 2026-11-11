@@ -69,6 +69,46 @@ SKIP：未装 Pillow 时跳过封面宽高比与正文图宽度核对（SKIP 不
 图数一致性子闸核，见 `../b3-acceptance/acceptance-gates.md`——原设计里 scan 要先有
 排版后的 HTML 才能跑，与「先传图后排版」构成环形依赖。）
 
+## 分层配图判据（配图需求须随 A 轨各层结论生成，不事后补图）
+
+A3 逻辑走「文章台账 article-ledger.md」逐层构建文章，配图需求跟着各层结论走，不是文末统一补。
+AI 读完台账 L1→L4 后产出一份 `figure-requirements.json`（配图需求清单），再用
+`Write/references/b1-images/scripts/figure_plan.py` 校验并展开成 manifest：
+
+```bash
+# 1. AI 读台账各层 → 手填 figure-requirements.json（每条：layer/figure_type/trigger/tool/filename/...）
+# 2. 校验需求（层级↔图形式是否错配、触发判据是否写清）
+python Write/references/b1-images/scripts/figure_plan.py check figure-requirements.json
+# 3. 展开成 manifest（缺的 position/source_basis 会留 TODO，补齐后进原 check 流程）
+python Write/references/b1-images/scripts/figure_plan.py from-ledger figure-requirements.json -o manifest.json
+```
+
+### 层级 × 图形式 × 触发条件（什么层配什么图）
+
+| A 轨层级 | 判断依据（读台账哪段） | 何时需配图 | 图形式 | tool |
+|---|---|---|---|---|
+| L1 架构 | 台账一、各章↔分论点映射 | 章数 ≥ 5 或分论点交叉支撑 | 架构总览（思维导图/流程） | `mermaid` |
+| L2/L3 章节 | 台账二/三、章间过渡 + 段落承接 | 单节段落 > 6 或节内含对照/递进关系 | 章节逻辑图（流程图） | `mermaid` |
+| L4 法条 | 台账四、Toulmin 论证边引用条文 | 某条论证边引用法条/条文 | 法条拆解卡（条文→要件→适用） | `screenshot`(gen_table) |
+| 数据 | 台账内出现量化对比/趋势 | 有数字对比、占比、时间线 | 柱状/饼/时间线 | `screenshot`(外部图表库) |
+| 封面 | 每篇必配 | — | 几何 + 题字 | `cover`(gen_cover) |
+
+判据权威：`figure_plan.py` 的 `LAYER_TOOLS` 映射（层级错配直接拦 FAIL，比不配图更糟——
+拿法条拆解用思维导图是层级错配）。需求清单的 `trigger` 字段必须写清「为什么这张图该配」，
+「更直观/丰富多样」不算判据，会被拦。
+
+## 占位 key 约定（A3→B1 交接）
+
+A3 逻辑直出的正文里图位写 `![](__MMP__:<filename>|图注)`，`<filename>` 必须等于本清单的
+`filename` 字段，也即 `upload_imgs.py` 映射表 `mmbiz_map.json` 的键（basename）。
+三者同名同键，一条约定串起 A3 占位 → B1 上传 → 回填：
+
+- 写 `article.md` 时图位 key 用 `filename`（如 `f01`、`stage-diagram`），不用中文描述；
+- 出图时落盘文件名与 `filename` 一致（本规范 §生成骨架已要求）；
+- `upload_imgs.py --manifest manifest.json` 按 `filename` 批量上传正文图；
+- `fill_placeholders.py --html article-wx.html --map mmbiz_map.json` 把占位换成 mmbiz URL；
+- `check_urls.py --html article-wx.html --map mmbiz_map.json` 核残留占位清零（有 `__MMP__` 即 FAIL）。
+
 ## 与材料的关系
 
 `source_basis` 不是可选装饰。内容轨道成稿时，每张图的依据段落/来源必须能指回去；指不回去的图

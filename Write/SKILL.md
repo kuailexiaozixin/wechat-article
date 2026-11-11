@@ -1,141 +1,109 @@
 ---
 name: write
-description: '面向财务、税务、法律、金融、经济领域的研究性专业文章写作与微信兼容 HTML 排版：A 轨道五阶段（A1 立意 → A2 结构 → A3 素材 → A4 逻辑图 → A5 成文）把判断立住，B 轨道五阶段（B1 配图 → B2 排版 → B3 验收 → B4 推送 → B5 回读）把它安全送进草稿箱；每个阶段的说明文档与脚本在同名目录下，阶段自足。当用户要求"写一篇专业文章""写一篇公众号文章""做公众号排版""这段文字 AI 味重""把这篇推草稿箱""回读核验刚才那篇"时使用。读取已有文章属 Read/，按关键词搜索文章属 Search/。'
+description: '面向财务、税务、法律、金融、经济领域的研究性专业文章写作与微信兼容 HTML 排版：A 轨道（写作：立判断 → 定结构 → 备材料 → 成文，进入 B1 前必须把文章整理为符合 wx-HTML 规范的 HTML 文档）把判断立住，B 轨道五阶段（B1 配图 → B2 排版核对 → B3 验收 → B4 推送 → B5 回读）把它安全送进草稿箱；每个阶段的说明文档与脚本在同名目录下，阶段自足。当用户要求"写一篇专业文章""写一篇公众号文章""做公众号排版""这段文字 AI 味重""把这篇推草稿箱""回读核验刚才那篇"时使用。读取已有文章属 Read/，按关键词搜索文章属 Search/。'
 ---
 
 # 公众号文章写作与交付（Write）
 
-**产出物 = 单一 HTML 文件（纯 `<section>` 正文片段）+ 一个已核验的草稿箱 `media_id`**：
-样式全部内联、无外部资源、正文图为 `mmbiz.qpic.cn` URL。
+**产出物只有一个**：单一 HTML 文件 `article-wx.html`（纯 `<section>` 正文片段，样式全内联、无外部资源、正文图为 `mmbiz.qpic.cn` URL）+ 一个已核验的草稿箱 `media_id`。
+**单文件铁律（硬性）**：本地预览与公众号后台共用同一份 `article-wx.html`。mmbiz URL 公网可达，B1 回填后直接双击这一个文件就能看到全部配图；**禁止再生成「本地预览版」「base64 存档版」「待推送版」等第二份 HTML 交付物**，也禁止为「本地看效果」另存一份。`wrap_preview.py` 生成的临时外壳只写系统临时目录，属预览工具、不算产物。全链路文件名与路径不变：A 轨写 `__MMP__` 占位 → B1 上传后原地回填 → B3/B4 校验推送。
+**体裁只有一种**：面向财务、税务、法律、金融、经济领域的研究性专业文章——读者是同行，要可复用的判断，不要情绪与故事。
 
-**体裁只有一种**：面向财务、税务、法律、金融、经济领域的**研究性专业文章**。读者是同行，
-他们要的是可复用的判断，不是情绪与故事。
+两条轨道，按序走完才算交付：**A 轨道管判断怎么立起来、文章怎么写出来、并整理成 wx-HTML 文档；B 轨道（B1-B5）管它怎么安全进微信。**
+A 轨道没走完不要开始 B 轨道——B 轨每个闸的输入都是 A 轨直出的 HTML，先排版后改稿会把 B2-B5 全部重跑。
+进入 B1 之后文字即冻结；再改稿会撞上 B3 冻结的 `html_sha256`，B4 指纹核对直接 FAIL。
 
-任务分两条轨道：**A 轨道**管判断怎么立起来、文章怎么写出来，**B 轨道**管它怎么安全进微信。
-A 轨道没走完不要开始 B 轨道——B 轨所有闸的输入都是 A 轨的定稿，先排版后改稿会把 B2-B5 全部重跑。
+所有步骤共用三条不变式：
 
-两条轨道同构：**一阶段 = 一个唯一交付物 + 一个出口判据 + 一份规则所有权**；
-每阶段目录自足（执行所需口径都在目录内），跨阶段靠调用上游能力，不靠引用外部文档。
+1. **一步 = 一个唯一交付物 + 一个出口判据 + 一份规则所有权**——判据不过，不得进入下一步，也不许带着病走。
+2. **每步目录自足**：执行所需口径都在该步目录下，规范指针只指向本步目录内的文档，跨步靠调用上游交付物，不靠外部文档。
+3. **各道判据互不覆盖**：B2 查排版有没有偷偷改内容，B3 查标签词法/像素/内容观感，B4 查「验收 A 版推送 B 版」，B5 查「改了没重推」。跑了一道不等于另一道可以省。
 
-## 一、规范在哪（本文只留流程与指针，规则不重复）
+工作流全链（顺序不可调换）：
 
-| 要解决的事 | 文件 | 轨道 |
-|---|---|---|
-| 立意与结论（六要素、四类体裁、结论具体性） | `Write/references/a1-thesis/thesis-six-elements.md` | A1 |
-| 章节结构（六种推进法、章节交接） | `Write/references/a2-structure/structure-patterns.md` | A2 |
-| 素材门槛与来源身份 | `Write/references/a3-materials/material-ledger-spec.md` | A3 |
-| 逻辑图与四类校验 | `Write/references/a4-logic/logic-graph-spec.md` | A4 |
-| 行文工艺 | `Write/references/a5-draft/research-prose-craft.md` | A5 |
-| 成稿禁令、七遍改稿、词表维护（判据源） | `Write/references/a5-draft/revision-protocol.md` | A5（同时是 B3 词表维护源） |
-| 去 AI 味操作手册 | `Write/references/a5-draft/de-ai-playbook.md` | A5 |
-| 代码块与条目卡片模板、正文排版写法 | `Write/references/b2-typeset/wx-html-templates.md`（同目录 `theme-default.md` 是样式单一来源） | B2 |
-| 微信兼容红线与产物形态（判据权威） | `Write/references/b3-acceptance/wx-html-redlines.md` | B3 |
-| B1-B5 各阶段的判据与命令 | 各阶段目录下的说明文档，见下表「文档」列 | B |
-
-## 二、A 轨道：内容（五阶段，按判断的建立顺序划分，顺序不可调换）
-
-| 阶段 | 唯一交付物 | 出口判据 | 文档 | 脚本 |
-|---|---|---|---|---|
-| **A1 立意** | `thesis.json` | 六要素齐备、结论带判断与边界 | `Write/references/a1-thesis/thesis-six-elements.md` | `Write/references/a1-thesis/scripts/thesis_check.py` |
-| **A2 结构** | `outline.json` | 每节回指分论点、交接关系齐、字数预算一致 | `Write/references/a2-structure/structure-patterns.md` | `Write/references/a2-structure/scripts/outline_check.py` |
-| **A3 素材** | `materials.json` | 每节材料达门槛、每条有来源、pending 清零 | `Write/references/a3-materials/material-ledger-spec.md` | `Write/references/a3-materials/scripts/material_ledger.py` |
-| **A4 逻辑** | `logic.json` | 四类查询全过：孤证章节／空 warrant／术语漂移／系列冲突 | `Write/references/a4-logic/logic-graph-spec.md` | `Write/references/a4-logic/scripts/logic_graph.py` |
-| **A5 成文** | `draft.md` | `check_prose` 清零 + 无重复段落 + 七遍改稿走完 | `Write/references/a5-draft/research-prose-craft.md`、`Write/references/a5-draft/revision-protocol.md`、`Write/references/a5-draft/de-ai-playbook.md` | `Write/references/a5-draft/scripts/check_prose.py`、`Write/references/a5-draft/scripts/check_duplicates.py` |
-
-为什么是这个顺序：**先有判断，才有结构；先有结构，才知道要哪些材料；材料连成图，才查得出哪节的结论是悬空的**。
-反过来做（先写再补依据）是最常见的失败路径——写出来的每一句都对，每一句都没出处。
-
-A 轨典型一条链：
-
-```bash
-python Write/references/a1-thesis/scripts/thesis_check.py init -o thesis.json
-python Write/references/a1-thesis/scripts/thesis_check.py check thesis.json
-python Write/references/a2-structure/scripts/outline_check.py init -o outline.json
-python Write/references/a2-structure/scripts/outline_check.py check outline.json --thesis thesis.json
-python Write/references/a3-materials/scripts/material_ledger.py init --outline outline.json -o materials.json
-python Write/references/a3-materials/scripts/material_ledger.py check materials.json --outline outline.json
-python Write/references/a4-logic/scripts/logic_graph.py init --outline outline.json --materials materials.json --thesis thesis.json -o logic.json
-python Write/references/a4-logic/scripts/logic_graph.py check logic.json --materials materials.json
-python Write/references/a5-draft/scripts/check_prose.py draft.md
-python Write/references/a5-draft/scripts/check_duplicates.py <成品目录> [--min-len 40] [--threshold 0.8]
+```
+A 轨道（立判断 → 定结构 → 备材料 → 成文 → 整理为符合 wx-HTML 规范的 article-wx.html）──▶ B1 配图 → B2 排版核对 → B3 验收(冻结哈希) → B4 推送(核哈希) → B5 回读(验哈希)
 ```
 
-材料不够时只有三条路：能查的先查（准则、解释、裁判文书、统计、文献）、一次问完最多三个问题、
-缩小题目。**不能靠形容词把字数填满**——1200 字需 5 件有来路的材料，3000 字需 13 件。
+---
 
-## 三、B 轨道：交付（五个阶段，按产物划分，顺序不可调换）
+## A 轨道：把文章写出来，并整理成 wx-HTML 文档
 
-划分依据：**一阶段 = 一个唯一交付物 + 一个出口判据 + 一份规则所有权**。
-每阶段目录自足（本阶段执行所需口径都在目录内），跨阶段靠调用上游能力，不靠引用外部文档。
+A 轨道只交付一件事：**一份符合 wx-HTML 规范的 HTML 文档**（`article-wx.html`）。判断怎么立、结构怎么搭、材料怎么备、句子怎么写，全部在这一步内部完成——**入口是选题，出口是文档**。
 
-| 阶段 | 唯一交付物 | 出口判据 | 文档 | 脚本目录 |
-|---|---|---|---|---|
-| **B1 配图** | `manifest.json` + `mmbiz_map.json`（封面另有 media_id） | 清单预检过 | `Write/references/b1-images/image-upload-interfaces.md`、`image-flow-steps.md`、`figure-manifest-spec.md` | `Write/references/b1-images/scripts/` |
-| **B2 排版** | `article.html` | 漏段/凭空加段清零；样式与编号合格 | `Write/references/b2-typeset/typeset-workflow.md`、`wx-html-templates.md`、`theme-default.md` | `Write/references/b2-typeset/scripts/` |
-| **B3 验收** | `acceptance.json`（四子闸合一 + `html_sha256`） | 静态 + 渲染 + 人工签字 + 图数一致性，全绿且渲染真跑过 | `Write/references/b3-acceptance/acceptance-gates.md`、`wx-html-redlines.md`、`static-gate-rules.md`、`render-gate-rules.md`、`manual-signoff-checklist.md` | `Write/references/b3-acceptance/scripts/` |
-| **B4 推送** | `push.json`（media_id + `html_sha256`） | 验收包存在、overall=PASS、指纹一致、参数合规 | `Write/references/b4-push/draft-push-parameters.md` | `Write/references/b4-push/scripts/` |
-| **B5 回读** | `readback.json` | 正文与源逐字一致 + 源哈希 == 推送记录哈希 | `Write/references/b5-readback/readback-verification.md` | `Write/references/b5-readback/scripts/` |
+- **输入**：选题（一个研究问题）
+- **动作**（顺序不可倒：先有判断才有结构，先有结构才知道要哪些材料，材料连成图才查得出哪节结论悬空）：
+  1. **立判断**：写下核心判断与它的边界（适用前提、失效条件）。结论不能是复述已知，要能回答「所以该怎么判」
+  2. **定结构**：按判断推出章节架构，每节标注【依据】【形式】【待核验】三标注；章节编号连续、无裸编号
+  3. **备材料**：按章节登记材料、来源身份（一手事实／当事人自述／二手概括／作者推断／未核实）与 `verified_at`。**每 240 字至少一件有来路的材料**（1200 字需 5 件、3000 字需 13 件），**全篇至少一条一手事实**。材料不够只有三条路：能查的先查（准则、解释、文书、统计、文献）、一次问完最多三个问题、缩小题目——**不能靠形容词把字数填满**。材料台账落 `materials.json`，B1 的图注数字要能回指它
+  4. **成文**：从具体条文/交易/数字起手，不用「随着……发展」这类万能开头；强断言带限定词；空推理桥清零；术语一节一钉，不在同篇内漂移
+- **行文硬纪律**（下列词与形态**不进正文**）：
+  - 制作痕迹：「全文」「稿件」「对应台账」「结尾交代」「下面按」「标注推断」等创作过程自述
+  - 空洞修辞：感叹号 >3 个、最长段 >120 字、段均 >80 字、「其一其二其三」「一是二是三是」编号排比
+  - 传说表述：无出处的「业内普遍认为」「众所周知」；未核实的数字与结论
+- **出口闸（A 轨总闸，进 B1 前的唯一判据）**：
+  1. **文章必须已整理为符合 wx-HTML 规范的 HTML 文档** `article-wx.html`：纯 `<section>` 正文片段，样式全内联、无外部资源，正文图为 `__MMP__` 占位；不产出 Markdown 中间稿，不包 `<!DOCTYPE>`/`<html>` 外壳。**全程只维护这一份文件**：A 轨写占位 → B1 上传后原地回填 mmbiz URL → B3/B4 校验推送，文件名与路径不变。占位态本地看不到图时，用 `wrap_preview.py --figures` 生成临时预览外壳（系统临时目录），**不许另存第二份 HTML**。规范权威：`Write/references/b3-acceptance/wx-html-redlines.md`（红线与产物形态）、`Write/references/b2-typeset/wx-html-templates.md`（结构模板）、`Write/references/b2-typeset/theme-default.md`（样式单一来源）
+  2. `python Write/references/b3-acceptance/scripts/validate_wx_html.py article-wx.html` **ERROR 归零**——这是「符合 wx-HTML 规范」的可执行判据（禁词、制作痕迹、AI 味、长段、`<pre>` 残留、外部资源等）
+  3. `__MMP__` 占位与 B1 图清单一一对应，无遗漏无多余
+  → 三项全过才进 B1。**未整理成 wx-HTML 文档就进 B1，B2-B5 全部要重跑。**
 
-典型一条链（B1-B5 全走）：
+---
 
-```bash
-python Write/references/b1-images/scripts/figure_manifest.py check manifest.json
-python Write/references/b1-images/scripts/upload_imgs.py --html draft-wx.html --map mmbiz_map.json
-python Write/references/b2-typeset/scripts/build_blocks.py blocks.json -o article.html
-python Write/references/b2-typeset/scripts/typeset_plan.py audit blocks.json --draft draft.md
-python Write/references/b2-typeset/scripts/typeset_plan.py verify article.html
-python Write/references/b3-acceptance/scripts/acceptance_pack.py --html article.html \
-    --manifest manifest.json --signoff article_B5.json -o article_acceptance.json
-python Write/references/b4-push/scripts/push_gate.py push --html article.html \
-    --acceptance article_acceptance.json --title "<短句>" --digest "<摘要>" -o push.json
-python Write/references/b5-readback/scripts/readback_check.py --record push.json --manifest manifest.json
-```
+## B 轨道：把定稿安全送进草稿箱
 
-（人工签字在 pack 之前：`python Write/references/b3-acceptance/scripts/manual_signoff.py record
---html article.html --qa article_qa390.png --note "<结论>"`，截图来自渲染子闸。）
+接口层三支共用脚本留在仓库根 `scripts/`：`scripts/wx_api.py`（token 与接口封装）、`scripts/wx_draft_push.py`（推送）、`scripts/check_draft.py`（草稿回读）——B1/B4/B5 的脚本以委托方式使用，不重复实现。
 
-## 四、闸口顺序（不得调换）
+### B1 配图
 
-`check_prose`（散文硬禁令）→ B2 `audit/verify`（排版有没有改内容、样式是否漂移）→
-B3 `acceptance_pack`（静态红线 + 390px 渲染 + 人工签字 + 图数一致性，**冻结 html_sha256**）→
-B4 推送（验收包必查 + 指纹核对 + 内置同一道 B3 校验，ERROR>0 直接退出、不取 token）→
-B5 `check_draft --source`（回读 + 源一致性 + 哈希比对）。
+- **输入**：A 轨直出的 `article-wx.html`（图是 `__MMP__` 占位）+ `materials.json`（图注数字要能回指）
+- **规范**：`Write/references/b1-images/figure-manifest-spec.md`（清单规格）、`Write/references/b1-images/image-flow-steps.md`（流程）、`Write/references/b1-images/image-upload-interfaces.md`（上传接口与错误码）
+- **动作**（按稿件所需取用）：
+  1. 建 `manifest.json` 并预检：`python Write/references/b1-images/scripts/figure_manifest.py check manifest.json`
+  2. 需要图时：mermaid 出图 `Write/references/b1-images/scripts/render_mermaid.py`；表格/结构化内容 `Write/references/b1-images/scripts/gen_table.py`；封面 `Write/references/b1-images/scripts/gen_cover.py`；正文图先 `Write/references/b1-images/scripts/compress_img.py` 压到 1MB 以下
+  3. 上传：`python Write/references/b1-images/scripts/upload_imgs.py --manifest manifest.json --map mmbiz_map.json`（按 `filename` 批量传正文图；也可 `--html`/`--img`），产出 `mmbiz_map.json`（键为 `filename`，封面另存 media_id）
+  4. 回填：`python Write/references/b1-images/scripts/fill_placeholders.py --html article-wx.html --map mmbiz_map.json` 把 A 轨占位 `__MMP__:<filename>` 换成 mmbiz URL
+  5. 体检：`python Write/references/b1-images/scripts/check_urls.py --html article-wx.html --map mmbiz_map.json` 核对 mmbiz URL 可达、无漏传、无残留 `__MMP__` 占位
+  6. 图注闸：`python Write/references/b1-images/scripts/check_captions.py --manifest manifest.json --requirements figure-requirements.json --html article-wx.html --json captions-check.json`（图注只写图里的内容，禁「对应台账第一节」「对应第二节段4」这类内部坐标与作者动作）
+  7. 产物唯一性自检：跑 `python Write/references/b3-acceptance/scripts/check_single_artifact.py --dir <稿件目录>` 应 PASS。注意：本地用 `file://` 直接打开时，微信图床防盗链会返回占位图（图片显示为「未经允许不可引用」属预期，不是稿件问题），真图以公众号后台/编辑器预览为准；需本地核图时用 `wrap_preview.py` 生成临时预览，不许另存第二份 HTML 交付物
+- **出口闸**：清单预检全绿 + 占位回填（残留清零）+ URL 全活 + 图注闸退出 0 + 产物唯一性 PASS 才进 B2
 
-各道判据**互不覆盖**：B2 只管排版有没有偷偷改内容（红线已全部移交 B3，旧版四项重叠判据已删）；
-B3 静态查标签与词法、渲染查像素、人工查内容与观感；B4 的指纹核对防「验收 A 版推送 B 版」；
-B5 的哈希比对防「改了没重推」。跑了一道不等于另一道可以省。
+### B2 排版核对（A 轨已直出 HTML，本步降级为核对）
 
-## 五、脚本清单
+- **输入**：`article-wx.html`（A 轨直出）+ `mmbiz_map.json`（B1 回填后）
+- **规范**：`Write/references/b2-typeset/typeset-workflow.md`（流程）、`Write/references/b2-typeset/wx-html-templates.md`（代码块/条目卡片模板与正文排版写法）、`Write/references/b2-typeset/theme-default.md`（样式单一来源，改样式只改它）
+- **动作**（A 轨已按 theme-default 直出，样式与编号核对照跑；仅当需要重排时才用 build_blocks 重建）：
+  1. 内容审计：`python Write/references/b2-typeset/scripts/typeset_plan.py audit blocks.json --draft draft.md`
+  2. 样式核对：`python Write/references/b2-typeset/scripts/typeset_plan.py verify article.html`
+- **出口闸**：漏段/凭空加段清零、样式与编号合格才进 B3。**B2 只管排版有没有偷偷改内容，微信红线不在这里查**（已移交 B3）
 
-| 脚本 | 产出物 |
-|---|---|
-| `Write/references/a1-thesis/scripts/thesis_check.py` | 立意卡骨架 / 六要素与结论具体性校验 |
-| `Write/references/a2-structure/scripts/outline_check.py` | 章节树骨架 / 结构校验 / 章节关系图 |
-| `Write/references/a3-materials/scripts/material_ledger.py` | 按节派单 / 材料门槛与来源身份校验 / 覆盖报告 |
-| `Write/references/a4-logic/scripts/logic_graph.py` | 逻辑图骨架 / 四类查询 / 论证图导出 |
-| `Write/references/a5-draft/scripts/check_prose.py` | 成稿纯文本硬禁令报告（翻案句及变形、黑话、硬停词、模型路标、破折号/提示性冒号） |
-| `Write/references/a5-draft/scripts/check_duplicates.py` | 跨篇重复段落报告 |
-| `Write/references/b1-images/scripts/figure_manifest.py` | 清单骨架 / 预检 / 清单-正文一致性核验 / mermaid 目录转条目 |
-| `Write/references/b1-images/scripts/render_mermaid.py` | Mermaid PNG（本地 runtime 优先，离线可用） |
-| `Write/references/b1-images/scripts/gen_table.py` | 表格/结构化内容 → PNG（spec JSON 驱动） |
-| `Write/references/b1-images/scripts/gen_cover.py` | 封面 PNG（几何构图，可选标题/副标题文字） |
-| `Write/references/b1-images/scripts/compress_img.py` | 正文图压到 1MB 以下 |
-| `Write/references/b1-images/scripts/upload_imgs.py` | mmbiz URL 与 `--map` 映射；上传前逐张尺寸预检 |
-| `Write/references/b1-images/scripts/check_urls.py` | mmbiz URL 可达性体检 + 漏传核对 |
-| `Write/references/b2-typeset/scripts/build_blocks.py` | 与 `theme-default.md` 逐字一致的正文片段 |
-| `Write/references/b2-typeset/scripts/typeset_plan.py` | 排版计划 / 漏段与凭空加段审计 / 样式与编号核对 |
-| `Write/references/b3-acceptance/scripts/validate_wx_html.py` | wx 合规 ERROR/WARNING 清单 + AI 味启发式（判据表见 `references/gotchas.md` D 组） |
-| `Write/references/b3-acceptance/scripts/static_check.py` | 批量静态闸 + 机器可读 JSON |
-| `Write/references/b3-acceptance/scripts/qa_mobile.py` | 390px 渲染验收 + 整页截图 |
-| `Write/references/b3-acceptance/scripts/render_gate.py` | 环境预检 / 渲染调用留痕 / 截图核对 |
-| `Write/references/b3-acceptance/scripts/wrap_preview.py` | 本地预览页（外壳文件，不参与校验） |
-| `Write/references/b3-acceptance/scripts/manual_signoff.py` | 核对单 / 签字记录 / 供验收包校验签字 |
-| `Write/references/b3-acceptance/scripts/acceptance_pack.py` | 四子闸合一只读验收，冻结 `html_sha256` |
-| `Write/references/b4-push/scripts/push_gate.py` | 验收包三查 / 参数预检 / 推送并捕获 media_id |
-| `Write/references/b5-readback/scripts/readback_check.py` | 回读门禁（委托 `check_draft.py`）+ 哈希留痕 |
+### B3 验收
 
-接口层三支留在仓库根 `scripts/`（`wx_api.py`、`wx_draft_push.py`、`check_draft.py`）——
-被多个阶段共用，B1/B4/B5 的脚本以委托方式使用它们，不重复实现。
+- **输入**：`article.html` + `manifest.json`
+- **规范**：`Write/references/b3-acceptance/acceptance-gates.md`（四子闸总纲）、`Write/references/b3-acceptance/wx-html-redlines.md`（微信兼容红线与产物形态，判据权威）、`Write/references/b3-acceptance/static-gate-rules.md`、`Write/references/b3-acceptance/render-gate-rules.md`、`Write/references/b3-acceptance/manual-signoff-checklist.md`；词表与禁词判据的唯一维护点是 `Write/references/b3-acceptance/scripts/validate_wx_html.py` 自身（`BANNED_WORDS`/`AI_FLAVOR_PHRASES`/`PROCESS_TRACE_RULES`），启发式判据表另见 `references/gotchas.md` D 组
+- **动作**（四子闸顺序执行，人工签字在打包之前）：
+  1. 静态：`python Write/references/b3-acceptance/scripts/static_check.py`（可先用 `Write/references/b3-acceptance/scripts/validate_wx_html.py` 单跑定位，其 AI 味启发式词表与 gotchas 同步）；产物唯一性 `python Write/references/b3-acceptance/scripts/check_single_artifact.py --dir <稿件目录>`——多一份 wx-HTML 即 FAIL，该判据已并入 `acceptance_pack.py`，B4 推送前必过
+  2. 渲染：`python Write/references/b3-acceptance/scripts/qa_mobile.py` 出 390px 截图（`render_gate.py` 管环境预检与留痕）。`qa_mobile.py` 用 `file://` 打开，外链能加载不代表编辑器里能加载，图片最终以公众号后台预览为准。本地预览直接双击 `article-wx.html`；需要栏宽外壳时用 `wrap_preview.py`，它默认写系统临时目录、不是交付物、不参与校验
+  3. 人工签字：`python Write/references/b3-acceptance/scripts/manual_signoff.py record --html article.html --qa article_qa390.png --note "<结论>"`（截图取自渲染子闸）
+  4. 打包冻结：`python Write/references/b3-acceptance/scripts/acceptance_pack.py --html article.html --manifest manifest.json --signoff article_B5.json -o article_acceptance.json`——把四子闸合一为只读验收包，**冻结 `html_sha256`**
+- **出口闸**：静态 + 渲染 + 人工签字 + 图数一致性 + 产物唯一性全绿、渲染真跑过、`acceptance.json` overall=PASS 才进 B4；**改稿回来必须重走 B3，指纹会拦住旧包**
 
-判据测试在仓库根 `tests/`：`python tests/run_all.py` 一次跑完（改判据或改文档后必跑）。
-`Write/references/` 下的目录与文档名由 `tests/test_evals_routes.py` 逐字符核对，改名要同步引用。
+### B4 推送
+
+- **输入**：`acceptance.json`（overall=PASS）
+- **规范**：`Write/references/b4-push/draft-push-parameters.md`（标题/摘要/封面参数合规与错误码处置）
+- **动作**：`python Write/references/b4-push/scripts/push_gate.py push --html article.html --acceptance article_acceptance.json --title "<短句>" --digest "<摘要>" -o push.json`
+- **出口闸**：验收包存在 + 指纹与当前 HTML 一致 + 参数合规，脚本内置同一道 B3 校验（ERROR>0 直接退出、不取 token），推完捕获 `media_id` 写入 `push.json`；指纹不一致 → 回 B3 重跑验收，禁止绕过
+
+### B5 回读
+
+- **输入**：`push.json`
+- **规范**：`Write/references/b5-readback/readback-verification.md`（回读口径与不一致处置）
+- **动作**：`python Write/references/b5-readback/scripts/readback_check.py --record push.json --manifest manifest.json`
+- **出口闸**：正文与源逐字一致 + 源哈希 == 推送记录哈希 → `readback.json` 落盘。**交付完成**：把 `media_id` 与草稿标题交给用户
+
+---
+
+## 改判据或文档之后（维护步）
+
+- 改判据脚本或文档判据后必跑：`python tests/run_all.py` 一次跑完全部判据测试（跳过项是环境缺口，如实说明，不能当通过引用）
+- `Write/references/` 下目录与文档名由 `tests/test_evals_routes.py` 逐字符核对，改名必须同步全部引用

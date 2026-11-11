@@ -13,8 +13,8 @@ summary: B3 验收阶段静态子闸的规则源、ERROR/WARNING 口径、批量
 两处必须同一套判据，所以推送闸不需要、也不允许再有一套自己的规则。
 
 判据表的原始口径在 `references/gotchas.md` D 组；词表（`BANNED_WORDS` /
-`AI_FLAVOR_PHRASES`）的维护规则在 `Write/references/a5-draft/de-ai-playbook.md` 第七节，
-与 `Write/references/a5-draft/scripts/check_prose.py` 的硬禁词表必须同一轮更新。
+`AI_FLAVOR_PHRASES` / `PROCESS_TRACE_RULES`）的维护点就是本脚本自身——全仓唯一一份，
+A 轨写作纪律与 B3 静态红线共用，改完跑 `python tests/run_all.py`，别处只引不改。
 
 退出码：`1` = 有 ERROR（会被微信过滤或显示异常，必须修复）；`0` = 通过（WARNING 建议人工确认）。
 

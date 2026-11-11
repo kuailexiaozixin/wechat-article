@@ -14,13 +14,19 @@
 生成物与 Write/references/b2-typeset/theme-default.md 逐字一致（tests/test_theme_blocks.py 比对）。
 
 代码块的行内缩进写实空格：每 4 个前导空格转 4 个 &nbsp;，`<` `>` `&` 自动转义，
-空行输出 <p>&nbsp;</p>。正文段子里用反引号包裹的行内代码（`xxx`）转组件 5 样式。
+空行输出 <p>&nbsp;</p>。正文段子里用反引号包裹的行内代码（`xxx`）转行内代码样式，
+`**xxx**` 转 <strong>（保留加粗语义）。
 
-`--demo` 输出的是**判据样张**（九个组件各一段，供 tests/test_theme_blocks.py 与 md 逐字比对），
+组件与参数（type + 必填参数，缺参数即明确报错，不静默降级）：
+    h1 / h2 / caption: text；image: url、alt（可选）；code: lines（每行一个字符串）；
+    card: name、desc，sub 可选；rule / hr: 无参数（rule 可加 edit_path=true 出 <p> 变体）。
+属性值（src / alt）会净化裸双引号，避免截断 HTML 属性；不写 &quot;（会被二次转义成乱码）。
+
+`--demo` 输出的是**判据样张**（十个组件各一段，供 tests/test_theme_blocks.py 与 md 逐字比对），
 不是文章骨架：写文章时按内容取块，没有代码就不放 code 块，不得为凑组件补写内容。
 
 生成后照旧走闸口（顺序固定）:
-    python Write/references/a5-draft/scripts/check_prose.py <稿件.md>        # 第 3 步成文后跑，查硬禁令
+    成文即在 A 轨道内整理为符合 wx-HTML 规范的 article-wx.html（见 Write/SKILL.md「A 轨道」出口闸）
     python Write/references/b3-acceptance/scripts/validate_wx_html.py out.html    # 排版红线，ERROR=0
     python Write/references/b3-acceptance/scripts/qa_mobile.py out.html           # 390px 渲染验收
 """
@@ -41,6 +47,9 @@ V = {
     "inline_text": "#C7254E",
     "caption": "#9A9A9A",
     "divider": "#D5DCE6",
+    "card_bg": "#F7F8FA",
+    "card_sub": "#8A8A8A",
+    "card_desc": "#555555",
 }
 
 CODE_P_STYLE = ("margin:0;line-height:1.6;font-family:Consolas,Menlo,monospace;"
@@ -57,14 +66,30 @@ def _para(t):
     return t if t is not None else ""
 
 
+def _attr_text(s):
+    """属性值（alt 等）安全化：转义 <>&，并把会截断属性的裸双引号换成全角引号。
+    不写 &quot;——公众号端会二次转义成乱码；属性值不是正文显示文字，可安全净化。"""
+    return esc(s if s is not None else "").replace('"', "’")
+
+
+def _attr_url(s):
+    """URL 属性值安全化：只消除会截断属性的裸双引号（URL 内的 & 不做实体转义，
+    以免破坏 mmbiz 查询串；<>& 在 URL 属性中本就安全）。"""
+    return (s if s is not None else "").replace('"', "’")
+
+
 def bl_h1(d):
     return ('<p style="font-size:22px;color:%s;text-align:center;font-weight:bold;'
             'margin:24px 0 10px;line-height:1.6;">%s</p>' % (V["primary"], _para(d.get("text"))))
 
 
 def bl_rule(d):
-    return ('<div style="width:64px;height:3px;background:%s;margin:12px auto 26px;"></div>'
-            % V["gold"])
+    style = 'width:64px;height:3px;background:%s;margin:12px auto 26px;' % V["gold"]
+    if d.get("edit_path"):
+        # 编辑器粘贴路径用 <p> 变体（API 推送路径实测 <div> 不被清洗；见 theme-default 组件 2 注）。
+        # 样式串与 <div> 版一致，故 verify 的样式指纹不会误判为漂移。
+        return '<p style="%s">&nbsp;</p>' % style
+    return '<div style="%s"></div>' % style
 
 
 def bl_h2(d):
@@ -80,6 +105,8 @@ def bl_para(d):
                              'padding:1px 4px;font-size:14px;">%s</code>'
                              % (V["inline_bg"], V["inline_text"], m.group(1))),
                   text)
+    # markdown 加粗 **x** → <strong>x</strong>（保留语义；DEMO 无加粗，逐字测试不受影响）
+    text = re.sub(r"\*\*([^*]+)\*\*", lambda m: '<strong>%s</strong>' % m.group(1), text)
     return ('<p style="font-size:16px;color:%s;line-height:1.9;letter-spacing:0.02em;'
             'text-indent:2em;margin:0 0 14px;text-align:justify;">%s</p>'
             % (V["text"], text))
@@ -102,7 +129,7 @@ def bl_image(d):
     return ('<section style="text-align:center;margin:0 0 6px;">\n'
             '  <img src="%s" alt="%s" style="max-width:100%%;border-radius:10px;'
             'display:block;margin:0 auto;">\n</section>'
-            % (_para(d.get("url")), esc(_para(d.get("alt")))))
+            % (_attr_url(d.get("url")), _attr_text(d.get("alt"))))
 
 
 def bl_caption(d):
@@ -115,13 +142,30 @@ def bl_hr(d):
             % V["divider"])
 
 
+def bl_card(d):
+    """条目卡片（组件 10）：表格的微信安全替代，纯块级布局，微信端稳定。"""
+    name = _para(d.get("name"))
+    sub = d.get("sub")
+    nameline = name
+    if sub:
+        nameline += ('<span style="color:%s;font-weight:normal;font-size:14px;">　%s</span>'
+                     % (V["card_sub"], _para(sub)))
+    return ('<section style="margin:0 0 12px;padding:12px 16px;background:%s;'
+            'border-left:4px solid %s;border-radius:6px;">\n'
+            '  <p style="margin:0 0 6px;font-size:16px;color:%s;font-weight:bold;'
+            'line-height:1.6;">%s</p>\n'
+            '  <p style="margin:0;font-size:15px;color:%s;line-height:1.7;">%s</p>\n</section>'
+            % (V["card_bg"], V["gold"], V["primary"], nameline,
+               V["card_desc"], _para(d.get("desc"))))
+
+
 def bl_inline_code(d):
     return ('<code style="background:%s;color:%s;border-radius:4px;padding:1px 4px;'
             'font-size:14px;">%s</code>'
             % (V["inline_bg"], V["inline_text"], esc(_para(d.get("text")))))
 
 
-# 组件名 → 生成函数；与 theme-default.md 的 9 个组件一一对应
+# 组件名 → 生成函数；与 theme-default.md 的组件一一对应
 BLOCKS = {
     "h1": bl_h1,
     "rule": bl_rule,
@@ -132,6 +176,7 @@ BLOCKS = {
     "image": bl_image,
     "caption": bl_caption,
     "hr": bl_hr,
+    "card": bl_card,
 }
 
 # theme-default.md 各组件示例里的占位文字（--demo 用，也供一致性测试引用）
@@ -147,21 +192,33 @@ DEMO = [
         "",
         "    return order",
     ]},
-    {"type": "image", "url": "http://mmbiz.qpic.cn/…", "alt": "图注文字"},
+    {"type": "image", "url": "https://mmbiz.qpic.cn/…", "alt": "图注文字"},
     {"type": "caption", "text": "图 1 说明文字"},
     {"type": "hr"},
+    {"type": "card", "name": "条目名", "sub": "副说明", "desc": "条目说明文字"},
 ]
 
 
-def render(blocks):
-    out = []
-    for i, b in enumerate(blocks):
+def _validate(blocks):
+    """块参数预检：类型合法 + 各组件必填参数齐全（失败即明确报错，不静默降级）。"""
+    for i, b in enumerate(blocks, 1):
         t = b.get("type")
-        fn = BLOCKS.get(t)
-        if fn is None:
+        if t not in BLOCKS:
             raise SystemExit("未知组件 %r（第 %d 块）。可用：%s"
-                             % (t, i + 1, "、".join(sorted(BLOCKS))))
-        out.append(fn(b))
+                             % (t, i, "、".join(sorted(BLOCKS))))
+        if t == "image" and not str(b.get("url", "")).strip():
+            raise SystemExit("第 %d 块 image 缺 url" % i)
+        if t == "code" and not b.get("lines"):
+            raise SystemExit("第 %d 块 code 缺 lines（空代码块请给 lines:[\"\"]）" % i)
+        if t == "card" and not str(b.get("name", "")).strip():
+            raise SystemExit("第 %d 块 card 缺 name" % i)
+        if t in ("h1", "h2", "caption") and not str(b.get("text", "")).strip():
+            raise SystemExit("第 %d 块 %s 缺 text" % (i, t))
+
+
+def render(blocks):
+    _validate(blocks)
+    out = [BLOCKS[b.get("type")](b) for b in blocks]
     return "\n".join(out) + "\n"
 
 

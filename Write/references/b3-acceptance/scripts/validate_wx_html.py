@@ -3,8 +3,8 @@
 """wx 内联版 HTML 合规校验器（API 推送路径版）。
 
 把 Write/SKILL.md 的「微信兼容硬规范」从模型自觉变成确定性兜底。
-BANNED_WORDS / AI_FLAVOR_PHRASES 词表与改写手法维护见 `Write/references/a5-draft/de-ai-playbook.md`
-（与 check_prose.py 的硬禁词表须同一轮更新）。
+BANNED_WORDS / AI_FLAVOR_PHRASES / PROCESS_TRACE_RULES 是本仓库唯一一份禁词与 AI 味词表：
+A 轨写作纪律、B3 静态红线、根推送闸共用这一份，改动只在此处发生，改完跑 `python tests/run_all.py`。
 推送草稿前必跑：检查禁用标签/属性/样式、代码块结构、图片域名、
 转义、禁用词与半角标点，并核对产物是否为纯 <section> 片段。
 
@@ -19,6 +19,7 @@ BANNED_WORDS / AI_FLAVOR_PHRASES 词表与改写手法维护见 `Write/reference
 不依赖其任何文件；来源与许可记录见仓库 CHANGELOG.md。
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -60,9 +61,10 @@ FORBIDDEN_STYLES = [
      "ERROR", "外部字体不被支持"),
 ]
 
-# 图片本地路径 / 非法域名：正文图必须 mmbiz.qpic.cn（API 推送否则不显示）
+# 图片本地路径：正文图必须 mmbiz.qpic.cn（API 推送否则不显示）。
+# 非 mmbiz 域名的判定由 InlineChecker（按真实 <img> 标签）负责，不再用正则在全文里找——
+# 旧版 IMG_NON_MMBIZ 正则算了却从未接进 errors（死代码），且对协议相对 URL 会误判，已删。
 IMG_LOCAL = re.compile(r'<img[^>]*\bsrc\s*=\s*["\'](?!https?://)(?!//)[^"\']*["\']', re.I)
-IMG_NON_MMBIZ = re.compile(r'<img[^>]*\bsrc\s*=\s*["\'](?:https?://)?(?!mmbiz\.qpic\.cn)[^"\']*["\']', re.I)
 
 CJK = re.compile(r"[一-鿿㐀-䶿]")
 # 中文字后紧跟半角逗号/分号/叹号/问号（应改全角）；只查"中文在前"避免中英混排误伤
@@ -78,7 +80,18 @@ CODE_TAGS = {"code", "pre", "tt"}
 BANNED_WORDS = [
     "本文", "读者", "总而言之", "综上所述", "首先", "其次", "最后，",
     "众所周知", "不难发现", "值得注意的是", "通过以上", "我们可以看到",
+    # 5.16.0 制作痕迹：作者自述、台账坐标、稿件流程不进正文（全仓唯一一份，check_captions 侧同步核对）
+    "全文", "本节", "本章", "稿件", "对应台账", "结尾交代", "系列定位",
+    "这一层收口", "下面按", "按四步展开", "全文论证", "均标注推断",
+    "标注推断", "另两篇", "如上所述", "以上分析", "下文", "前文",
 ]
+
+# 制作痕迹的精确形状（词表用裸串会误伤「条文中」「对应第三档」等合法表达）
+PROCESS_TRACE_RULES = (
+    re.compile(r"对应(?:台账)?第[一二三四五六七八九十\d]+节(?:段\d+)?"),
+    re.compile(r"文中(?:把|涉及|对|标注|参数|所述|分析|提到)"),
+    re.compile(r"(?:全文|稿件|本节|本章)[^。！？\n]{0,16}(?:论证|展开|交代|收口|标注|讨论|说明|涉及)"),
+)
 
 # AI 味启发式短语（WARNING 级：空洞修辞，命中提示改写为具体表述）
 AI_FLAVOR_PHRASES = [
@@ -213,9 +226,15 @@ def validate(html, name="<input>"):
         errors.append(f"图片 src={src[:60]!r}（{why}）——必须 uploadimg 换成 "
                       f"mmbiz.qpic.cn URL，否则微信端不显示")
     n_local = len(IMG_LOCAL.findall(html))
-    n_nonm = len(IMG_NON_MMBIZ.findall(html))
     if n_local:
         errors.append(f"{n_local} 处图片为本地路径（本地路径必不显示）")
+
+    # 5.16.2：微信图床的 http 地址在 https 预览页按混合内容被拦，统一要求 https
+    n_http = len(re.findall(
+        r'<img[^>]*\bsrc\s*=\s*["\']http://mmbiz\.qpic\.cn', html, re.I))
+    if n_http:
+        errors.append(f"{n_http} 处图片仍是 http://mmbiz.qpic.cn ——安全页面按混合内容拦截，"
+                      "必须升为 https://")
 
     # 纯 section 片段（不包文档外壳）
     head = html.lstrip()[:400]
@@ -230,6 +249,10 @@ def validate(html, name="<input>"):
     found = [w for w in BANNED_WORDS if w in body_text]
     if found:
         errors.append("写作纪律禁用词命中：" + "、".join(found))
+    trace_hits = [rx.pattern for rx in PROCESS_TRACE_RULES if rx.search(body_text)]
+    if trace_hits:
+        errors.append("制作痕迹命中（图注只写图里的内容，正文不写作者动作与台账坐标）："
+                      + "、".join(trace_hits))
 
     # 半角标点
     if checker.half_punct:
@@ -251,7 +274,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file", nargs="?", help="HTML 文件路径")
     ap.add_argument("--stdin", action="store_true", help="从标准输入读取")
+    ap.add_argument("--dump-lexicon", action="store_true",
+                    help="打印词表 JSON（供词表同步测试读取）后退出")
     args = ap.parse_args()
+
+    if args.dump_lexicon:
+        print(json.dumps({"BANNED_WORDS": list(BANNED_WORDS),
+                          "AI_FLAVOR_PHRASES": list(AI_FLAVOR_PHRASES)},
+                         ensure_ascii=False))
+        return
 
     if args.stdin or not args.file:
         html = sys.stdin.read()

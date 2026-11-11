@@ -3,7 +3,7 @@
 ## 为什么三道合成一个阶段
 
 静态校验、真机渲染、人工抽查对的是**同一份 HTML**，合起来才有「这份稿子可以推」这一个结论。
-拆成三个独立编号阶段时出过真实问题：B6 推送的 `--b5/--b3/--b4` 都是可选参数，
+拆成三个独立编号阶段时出过真实问题：旧七阶段布局里推送阶段的 `--b5/--b3/--b4` 都是可选参数，
 **漏传就绕过**，三道闸变成三道建议。合并后 B4 推送只认一个输入——`acceptance.json`，
 缺了就推不了，可选性问题从接口上消失。
 
@@ -57,9 +57,24 @@ pack 对 HTML **原始字节**算 `sha256` 写入验收包。后续链条：
 补环境的口径：playwright 按本机 uv 规则装到 `D:\Python`，不跑 `playwright install`，
 不安装任何新的 Chrome/Chromium（fallback 链用系统 Edge/Chrome）。
 
-## 词表同步（本阶段与 A 轨的唯一交点）
+## 交付链退出码语义（B3/B4/B5 统一）
 
-`validate_wx_html.py` 的 `BANNED_WORDS`/`AI_FLAVOR_PHRASES` 与 A 轨 `Write/references/a5-draft/scripts/check_prose.py`
-的硬禁词表，维护规则同源（A 轨 `Write/references/a5-draft/de-ai-playbook.md` 第七节：三处词表须同轮更新）。
-改词表必须同时改两支脚本并在同一轮跑 `python tests/run_all.py`；两支脚本各自持有词表是
-已知债，一致性测试（`test_prose_lexicon_sync.py`）待建——建好后此处更新指向该测试。
+三阶段编排器都用 0/1/2 三态，且 **2 一律表示「没跑成 / 前置不满足」，不是「内容不合格」**——
+避免把环境问题读成内容问题，去改一份本来没问题的稿子。
+
+| 阶段 | 工具 | 0 | 1 | 2 |
+|---|---|---|---|---|
+| B3 验收 | `acceptance_pack.py` | PASS | 有子闸 FAIL | PENDING（渲染子闸未跑）或用法/环境错误 |
+| B4 推送 | `push_gate.py` | 放行 / 推送成功 | 前置未过或推送失败 | 用法/环境错误（找不到根脚本等） |
+| B5 回读 | `readback_check.py` | 全部 PASS | 有 FAIL（须回 B2 改稿重推） | 前置不满足（记录缺失 / 源码哈希不符 / 无凭据） |
+
+各子闸脚本（`validate_wx_html.py` / `qa_mobile.py` / `render_gate.py` / `static_check.py` /
+`manual_signoff.py`）的退出码在各自文档另述；本表只统一三阶段编排器的口径。
+
+## 词表维护点
+
+`validate_wx_html.py` 的 `BANNED_WORDS`/`AI_FLAVOR_PHRASES`/`PROCESS_TRACE_RULES` 是**全仓唯一一份**
+禁词与 AI 味判据：A 轨写作纪律与 B3 静态红线共用它，根 `scripts/wx_draft_push.py` 推送闸加载的
+也是同一个 `validate()`。改词表只改这一处，改完跑 `python tests/run_all.py`；别处只引不改。
+`tests/test_caption_gate.py` 核制作痕迹词在 `validate_wx_html.py` 与 `check_captions.py` 两侧都仍在，
+删除共享词即报红——这就是「同轮更新」的可执行化。

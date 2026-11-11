@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""B5 人工 · 机器查不到的项目核对单与签字留痕。
+"""B3 人工子闸 · 机器查不到的项目核对单与签字留痕。
 
 wrap_preview.py（同目录）把已校验的 HTML 包成本地预览页供人工看；本脚本管另一件事：
-把「人工自查项」变成一张必须逐条确认、可留痕的核对单。三道闸只覆盖可测项，
-下面这几条脚本查不到，只有人看过才能签——不签字就没有 B6 的推送依据。
+把「人工自查项」变成一张必须逐条确认、可留痕的核对单。三子闸只覆盖可测项，
+下面这几条脚本查不到，只有人看过才能签——不签字就没有 B4 推送闸的放行依据。
 
 子命令：
     checklist [-o checklist.md]        打印/落盘核对单（未勾选状态）
     record --html <a.html> --qa <shot.png> --note "<看了什么>"  记一次人工确认
-    require --json <record.json>       供 B6 调用：核对是否有人工签字记录
+    require --json <record.json>       供 B4 推送闸 / B3 验收包调用：核对是否有人工签字记录
 
 退出码：0 / 1 / 2（用法）。
 """
@@ -32,7 +32,7 @@ ITEMS = [
 
 
 def cmd_checklist(args):
-    lines = ["# B5 人工自查核对单", ""]
+    lines = ["# B3 人工自查核对单", ""]
     for it in ITEMS:
         lines.append("- [ ] " + it)
     text = "\n".join(lines) + "\n"
@@ -53,13 +53,13 @@ def cmd_record(args):
     if not args.note.strip():
         missing.append("--note 为空：至少写一句「看了截图的哪几处、结论是什么」")
     if missing:
-        print("=== B5 人工确认记录 ===")
+        print("=== B3 人工确认记录 ===")
         for m in missing:
             print("  [FAIL]", m)
         print("[FAIL] 依据不足，不能签字")
         return 1
     rec = {
-        "step": "B5-manual",
+        "step": "B3-manual",
         "html": os.path.abspath(args.html),
         "qa_screenshot": os.path.abspath(args.qa),
         "checked_items": len(ITEMS),
@@ -68,10 +68,10 @@ def cmd_record(args):
     }
     out = args.out or (os.path.splitext(args.html)[0] + "_B5.json")
     json.dump(rec, io.open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print("=== B5 人工确认已记录 ===")
+    print("=== B3 人工确认已记录 ===")
     print("  截图：%s" % rec["qa_screenshot"])
     print("  确认人述：%s" % rec["note"])
-    print("  -> %s（B6 推送闸据此放行）" % out)
+    print("  -> %s（B4 推送闸据此放行）" % out)
     return 0
 
 
@@ -79,12 +79,12 @@ def cmd_require(args):
     try:
         rec = json.load(io.open(args.json, encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
-        print("[FAIL] 读不到 B5 人工签字记录：%s（%s）" % (args.json, e))
-        print("       B6 推送必须有 B5 留痕，不接受「口头确认过」")
+        print("[FAIL] 读不到 B3 人工签字记录：%s（%s）" % (args.json, e))
+        print("       B4 推送必须有 B3 人工留痕，不接受「口头确认过」")
         return 1
     ok = bool(rec.get("note", "").strip()) and bool(rec.get("qa_screenshot")) \
         and os.path.isfile(rec["qa_screenshot"])
-    print("[PASS] B5 人工签字在案：%s" % rec.get("signed_at", "?")) if ok \
+    print("[PASS] B3 人工签字在案：%s" % rec.get("signed_at", "?")) if ok \
         else print("[FAIL] B5 记录不完整（缺 note 或截图已不在）")
     return 0 if ok else 1
 
