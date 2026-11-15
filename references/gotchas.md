@@ -87,7 +87,7 @@
   把 `data-src` 等价回 `src`、属性排序、剥查询参数与规格尾缀；图片主体地址、`alt`、
   `style` 原样保留。**只放宽这四点**，所以正文改字、换图、少图、改样式仍会 FAIL。
 - 判据：`tests/test_wx_normalization.py` 正反例离线固定该行为（不联网、不需凭据）。
-  回读口径见 `Write/references/b5-readback/readback-verification.md`。
+  回读口径见 B5 阶段的 `readback-verification.md`；排障清单以本文件 C4 为准。
 - 排障顺序：先按上述四点比对，再怀疑「改了没重推」；不要靠肉眼看着一样就判定一致比误报，
   也没有必要为了迁就误报去改稿子。
 
