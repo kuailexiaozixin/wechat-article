@@ -97,8 +97,8 @@ python Read/scripts/read_wechat.py x --fixture saved.html                 # 离�
 
 ## 七、与其他子技能的关系
 
-需要先**发现/定位**文章（只有主题、没有链接）时走同级 `Search/`；搜到的跳转链接由 `Search/scripts/search_wechat.py -r` 还原成 `mp.weixin.qq.com` 链接后再交给本脚本。搜到的真实链接带签名时效，拿到就立即读取，不要存档 URL 待用。
+需要先**发现/定位**文章（只有主题、没有链接）时走同级 `Search/`，默认使用 `Search/scripts/yuanbao_search.py`。搜索结果直接给出 `mp.weixin.qq.com` 文章链接，无需跳转还原，拿到后即可交给本脚本。`Search/scripts/search_wechat.py` 只保留为元宝薄包装兼容入口，不是另一条搜索通道。
 
-`Search/` 有两条通道：搜狗（`search_wechat.py`，跳转链接要 `-r` 还原成临时票据）与元宝（`yuanbao_search.py`，结果即永久直链、无需还原）。本脚本第零节的 `--yuanbao` 兜底走的是后者，运行期动态加载 `Search/scripts/yuanbao_search.py`——**这是一条跨子技能软依赖**：该文件缺失或导入失败时不会崩，只把原因写进诊断并回到原失败结论（不静默假装成功）。搬动或改名那个文件前先查这条边，判据在 `tests/test_read_yuanbao_fallback.py` 的「搜索抛异常」方向。
+本脚本第零节的 `--yuanbao` 兜底同样走元宝，运行期动态加载 `Search/scripts/yuanbao_search.py`——**这是一条跨子技能软依赖**：该文件缺失或导入失败时不会崩，只把原因写进诊断并回到原失败结论（不静默假装成功）。搬动或改名那个文件前先查这条边，判据在 `tests/test_read_yuanbao_fallback.py` 的「搜索抛异常」方向。
 
 内容仅供合规阅读与研究，遵守原文版权。

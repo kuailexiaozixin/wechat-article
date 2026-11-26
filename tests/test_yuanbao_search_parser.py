@@ -10,9 +10,10 @@
 除解析结果外还守两条「代码/文档不漂移」的契约：
   1. Search/SKILL.md 元宝通道示例里出现的每个长参数，脚本必须真的定义了
      （曾出现文档写 --pages 2 而脚本没定义、实跑 argparse 直接报错的事）；
-  2. --pages 被忽略时必须给出 NOTE，且 -n 口径与单页上限一致。
+  2. --pages 被忽略时必须给出 NOTE，且 -n 只截取当页结果、不替单页条数作保。
 """
 import io
+import json
 import os
 import re
 import sys
@@ -23,10 +24,12 @@ ROOT = os.path.normpath(os.path.join(HERE, os.pardir))
 sys.path.insert(0, os.path.join(ROOT, "Search", "scripts"))
 
 import yuanbao_search as yb  # noqa: E402
+import search_wechat as compat  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "yuanbao_weixin_article_sample.html")
 YB_SRC = os.path.join(ROOT, "Search", "scripts", "yuanbao_search.py")
 SEARCH_SKILL = os.path.join(ROOT, "Search", "SKILL.md")
+EVALS = os.path.join(ROOT, "evals", "evals.json")
 
 
 def _read(path):
@@ -35,11 +38,11 @@ def _read(path):
 
 
 def _yuanbao_doc_section(text):
-    """只取「零、元宝搜索通道」那一节，避免把下面搜狗通道的参数混进来。"""
+    """取第零节与命令节；现行文档已移除旧搜狗通道。"""
     start = text.find("## 零、元宝搜索通道")
     if start < 0:
         return ""
-    nxt = text.find("\n## ", start + 5)
+    nxt = text.find("\n## 二、输出字段", start + 5)
     return text[start:(nxt if nxt > 0 else len(text))]
 
 
@@ -99,6 +102,10 @@ def run():
        yb.safe_mp_link("http://mp.weixin.qq.com/s?__biz=1") != "")
     ck("safe_mp_link 拒绝带端口的 mp.weixin",
        yb.safe_mp_link("https://mp.weixin.qq.com:8080/s?x=1") == "")
+    ck("safe_mp_link 拒绝带用户名的 mp.weixin",
+       yb.safe_mp_link("https://user@mp.weixin.qq.com/s?x=1") == "")
+    ck("safe_mp_link 拒绝带密码的 mp.weixin",
+       yb.safe_mp_link("https://user:pass@mp.weixin.qq.com/s?x=1") == "")
 
     # ---------- 二、--pages 兼容契约 ----------
     ck("pages_note(None) 不产生 NOTE", yb.pages_note(None) == [])
@@ -117,11 +124,26 @@ def run():
     # 那些不是本脚本的参数，混进 used 会误报缺定义。
     code = "\n".join(re.findall(r"```[a-z]*\s*\n(.*?)```", doc, re.S))
     ck("元宝通道节含可执行的命令示例", bool(code.strip()))
+    ck("命令示例默认使用元宝脚本",
+       "python Search/scripts/yuanbao_search.py" in code and "search_wechat.py" not in code)
     used = set(re.findall(r"(--[a-z][a-z-]*)", code))
     missing = sorted(used - defined)
     ck("文档示例里的长参数脚本均已定义", not missing, "缺: %s" % missing)
     ck("--pages 在脚本里已定义（文档示例会用到）", "--pages" in defined,
        "已定义: %s" % sorted(defined))
+
+    with io.open(EVALS, encoding="utf-8") as f:
+        eval_data = json.load(f)
+    search_case = next((c for c in eval_data.get("evals", []) if c.get("id") == 10), {})
+    case_blob = " ".join([search_case.get("prompt", ""), search_case.get("expected_output", "")]
+                         + list(search_case.get("expectations", [])))
+    ck("路由评测默认搜索路径使用元宝",
+       "Search/scripts/yuanbao_search.py" in case_blob and "search_wechat.py" not in case_blob)
+    ck("路由评测不再保留搜狗操作要求",
+       not any(old in case_blob for old in ("搜狗", "type=2", "timeConvert", "/link", "tsn=")),
+       repr([old for old in ("搜狗", "type=2", "timeConvert", "/link", "tsn=")
+             if old in case_blob]))
+    ck("兼容入口 CLI 整体委托元宝", compat.main is yb.main)
 
     # ---------- 四、render 三形态都能出结果 ----------
     for fmt in ("text", "json", "md"):

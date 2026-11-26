@@ -135,6 +135,8 @@ def run():
        R.safe_article_url("https://mp.weixin.qq.com.evil.example/s?x=1") == "")
     ck("拒绝带端口的 mp.weixin",
        R.safe_article_url("https://mp.weixin.qq.com:8080/s?x=1") == "")
+    ck("拒绝带用户信息的 mp.weixin",
+       R.safe_article_url("https://user:pass@mp.weixin.qq.com/s?x=1") == "")
     ck("拒绝非法 IPv6 主机（urlsplit 会抛）",
        R.safe_article_url("https://[mp.weixin.qq.com/s?x=1") == "")
     ck("拒绝非 http(s) 协议", R.safe_article_url("javascript:alert(1)") == "")

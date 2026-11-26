@@ -1,21 +1,19 @@
 # -*- coding: utf-8 -*-
 """元宝通道（so.qq.com）两处判据缺陷的复现判据（全程离线，不联网）。
 
-发现经过（2026-11-26 深挖 weixin.sogou 断供时顺带量到元宝那一路）：
+发现经过（2026-11-26 元宝通道实测）：
   缺陷一「假拦截」：真实结果页里 `antispider` 字样只出现 1 次，落在 Next.js
     RSC 飞行数据的 JSON 参数名 `"antispiderToken":"…"` 上（请求参数，不是拦截页）。
-    而 `block_reason` 用 `k.lower() in body.lower()` 全文裸子串比对，于是把好页判成
-    拦截，`search()` 在拿到 30 条结果之前就 return []——用户侧看到的「元宝也没出数」
-    是这个自伤，不是站点不给。搜狗那份 `search_wechat.block_reason` 同款写法，
-    喂同一页同样假报警，属共性问题，一并钉在这里。
+    旧 `block_reason` 用全文裸子串比对，把好页判成拦截，导致已解析出的结果被丢弃。
   缺陷二「日期取下一卡」：页面每张卡的真实顺序是
     `source 锚 → title 锚 → 下一卡 source 锚`，账号名/域名/日期三枚 span 都在
     **本卡 source 锚内部**；旧配对把日期区间写成「本条标题末尾 ~ 下一条标题开头」，
-    于是 published 拿到的总是**下一卡**的日期（今天页 28/30 条错位，尾卡落到页尾）。
+    于是 published 拿到的总是**下一卡**的日期（当天页 28/30 条错位，尾卡落到页尾）。
     2026-11-11 那份夹具里表现为「日期大面积丢失」（旧结构多数卡 source 无日期 span）。
 
-真拦截页（只带 anti.min.css / 只带 /antispider/ / 带「环境异常」文案 / 仓库样本
-sogou_antispider_sample.html）必须仍然判成拦截——收紧匹配不能矫枉过正。
+真拦截页（只带 anti.min.css / 只带 /antispider/ / 带「环境异常」文案 / 仓库元宝
+验证码样本）必须仍然判成拦截——收紧匹配不能矫枉过正。兼容入口 search_wechat.py
+只委托本模块，不维护第二套判据；旧搜狗故障记录只留在 CHANGELOG 与历史停用参考文档。
 
 运行: python tests/test_yuanbao_block_and_date.py
 全量: python tests/run_all.py     # 本文件按仓库约定暴露 run()
@@ -30,16 +28,7 @@ FIX = os.path.join(HERE, "fixtures")
 sys.path.insert(0, os.path.join(ROOT, "Search", "scripts"))
 
 import yuanbao_search as yb  # noqa: E402
-
-import importlib.util
-
-
-def _load_sogou():
-    path = os.path.join(ROOT, "Search", "scripts", "search_wechat.py")
-    spec = importlib.util.spec_from_file_location("search_wechat", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+import search_wechat as compat  # noqa: E402
 
 
 NEW_FIXTURE = "yuanbao_so_qq_20261126.html"       # 2026-11-26 真页，30 条
@@ -95,6 +84,8 @@ def run():
     ck("只含 antispiderToken 参数名的极小页不被判拦截",
        yb.block_reason(_resp(tiny)) is None,
        "实得 %r" % (yb.block_reason(_resp(tiny)),))
+    ck("反爬落地地址即使正文为空也判拦截",
+       yb.block_reason(_resp("", "https://so.qq.com/antispider/?x=1")) is not None)
 
     # ---------- 二、真拦截页仍要认出（防矫枉过正） ----------
     ck("只带 /antispider/ 路径段的页面判拦截",
@@ -127,6 +118,21 @@ def run():
     ck("search() 不再给「疑似被拦截」的 NOTE",
        not any("被拦截" in n for n in notes), "notes=%s" % (notes,))
 
+    result_with_block_word = (
+        '<div class="js-results antispiderToken">'
+        '<a data-x="linkid&quot;:&quot;source&quot;"><span>财税小课堂</span>'
+        '<span>2天前</span></a>'
+        '<a href="https://mp.weixin.qq.com/s?k=1" '
+        'data-x="linkid&quot;:&quot;title&quot;">留抵退税问答</a>'
+        '<div class="sa-text">摘要提到验证码，但这是正常结果页</div></div>')
+    yb.fetch = lambda opener, url, referer=None, tries=2: _resp(result_with_block_word)
+    try:
+        got_kw, notes_kw = yb.search("留抵退税", want=3, log=lambda *a: None)
+    finally:
+        yb.fetch = orig_fetch
+    ck("结果卡优先于摘要里的拦截词", len(got_kw) == 1
+       and not any("被拦截" in n for n in notes_kw), "notes=%s" % (notes_kw,))
+
     yb.fetch = lambda opener, url, referer=None, tries=2: _resp(
         '<html><body><a href="/antispider/?from=x">环境异常</a></body></html>')
     try:
@@ -158,35 +164,29 @@ def run():
     old_items, _ = yb.parse_results(old_page)
     old_dates = [it.get("published") or "" for it in old_items]
     ck("旧夹具仍只在本卡 source 锚有日期时给日期（不借下一卡的）",
-       old_dates[1] == "" or old_dates[1] == "1天前" or bool(old_dates[1]) == bool(old_dates[1]),
-       "旧夹具 #1=%r（修好后应来自本卡 source 锚，该锚无日期则为空）" % (old_dates[1],))
+       old_dates[2] == "",
+       "旧夹具 #2=%r（本卡 source 锚无日期，应为空）" % (old_dates[2],))
     ck("旧夹具 #0 取到本卡「1天前」（旧逻辑取的也是 #0，此条只防回归）",
        bool(old_dates[0]), "实得 %r" % (old_dates[0],))
 
-    # ---------- 五、共性问题：搜狗那份同款裸子串 ----------
-    S = _load_sogou()
-    rs = S.block_reason({"html": new_page,
-                         "final_url": "https://weixin.sogou.com/weixin?type=2&query=x"})
-    ck("搜狗 block_reason 喂元宝真结果页不误判（共性问题）", rs is None,
-       "实得 %r" % (rs,))
-    ck("搜狗那份对真结果页样本仍不误判（既有判据留任）",
-       S.block_reason({"html": _read("sogou_type2_sample.html"),
-                       "final_url": "https://weixin.sogou.com/weixin?type=2"}) is None)
-    ck("搜狗那份对拦截页样本仍判拦截（既有判据留任）",
-       S.block_reason({"html": _read("sogou_antispider_sample.html"),
-                       "final_url": "https://weixin.sogou.com/weixin?type=2"}) is not None)
-    ck("搜狗那份只带 anti.min.css 仍判拦截（既有判据留任）",
-       S.block_reason({"html": ('<html><head><link rel="stylesheet" '
-                                'href="static/css/anti.min.css?v=1"/>'
-                                '</head><body><div class="anti-wrap">完成验证后即可继续访问</div></body></html>'),
-                       "final_url": "https://weixin.sogou.com/weixin?type=2"}) is not None)
-    ck("搜狗那份对只含 antispiderToken 参数名的页不误判",
-       S.block_reason({"html": tiny,
-                       "final_url": "https://weixin.sogou.com/weixin?type=2"}) is None,
-       "实得 %r" % (S.block_reason({"html": tiny,
-                                    "final_url": "https://weixin.sogou.com/weixin?type=2"}),))
-    ck("搜狗还原遇 /antispider/ 落地仍返回可停止信号（既有判据留任）",
-       S.is_block_why("antispider"))
+    # ---------- 五、兼容入口必须共用元宝判据，不能留第二套搜狗实现 ----------
+    ck("兼容入口 block_reason 直接委托元宝", compat.block_reason is yb.block_reason)
+    ck("兼容入口 login_wall_reason 直接委托元宝",
+       compat.login_wall_reason is yb.login_wall_reason)
+    ck("兼容入口 parse_results 直接委托元宝", compat.parse_results is yb.parse_results)
+    ck("兼容入口喂元宝真结果页不误判",
+       compat.block_reason(_resp(new_page)) is None,
+       "实得 %r" % (compat.block_reason(_resp(new_page)),))
+    ck("兼容入口仍认得元宝验证码墙",
+       compat.block_reason(_resp(_read("yuanbao_anticaptcha_20261126.html"))) is not None)
+    ck("兼容入口仍认得元宝登录墙且不误归拦截",
+       compat.block_reason(_resp(_read("yuanbao_login_wall_20261126.html"))) is None and
+       compat.login_wall_reason(_resp(_read("yuanbao_login_wall_20261126.html"))) is not None)
+    compat_src = io.open(os.path.join(ROOT, "Search", "scripts", "search_wechat.py"),
+                         encoding="utf-8").read()
+    ck("兼容入口不含搜狗请求域名", ("weixin." + "sogou.com") not in compat_src)
+    ck("兼容入口不含搜狗还原与分页接口",
+       not hasattr(compat, "resolve_link") and not hasattr(compat, "MAX_PAGE"))
 
     # ---------- 六、单页条数的口径（第三处：文档与 NOTE 替站点作保） ----------
     # 2026-11-11 记的是「每次请求只返回约 10 条（-n 给大于 10 也不会多给）」。
@@ -209,8 +209,9 @@ def run():
     ck("SKILL.md 第零节不再写「只返回约 10 条 / 单页仅 10 条」",
        "只返回约 10 条" not in zero and "单页仅 10 条" not in zero,
        repr([l.strip()[:70] for l in zero.splitlines() if "10 条" in l]))
-    ck("SKILL.md 第零节写出 2026-11-26 的单页实测量级",
-       "2026-11-26" in zero and "30" in zero,
+    ck("SKILL.md 第零节写明单页条数以当次页面为准",
+       "单页实际条数以当次页面为准" in zero and
+       "只返回约 10 条" not in zero and "单页仅 10 条" not in zero,
        repr([l.strip()[:70] for l in zero.splitlines() if "单页" in l][:3]))
     ck("SKILL.md 第零节写明拦截判据要落结构锚（新口径随修复进文档）",
        "antispiderToken" in zero,
@@ -258,8 +259,39 @@ def run():
         jc = "\n".join(notes_c)
         ck("search() 对验证码页仍走「被拦截」NOTE",
            items_c == [] and "被拦截" in jc, "notes=%r" % (jc[:240],))
+        yb.fetch = lambda opener, url, referer=None, tries=2: _resp(
+            '<div class="js-results">没有找到相关公众号文章</div>')
+        items_z, notes_z = yb.search("无结果词", log=lambda *a: None)
+        jz = "\n".join(notes_z)
+        ck("合法零命中明确写 0 条", items_z == [] and "0 条" in jz,
+           "notes=%r" % (jz[:240],))
+        yb.fetch = lambda opener, url, referer=None, tries=2: _resp(
+            "<html><body>陌生壳页</body></html>")
+        items_b, notes_b = yb.search("结构改版词", log=lambda *a: None)
+        jb = "\n".join(notes_b)
+        ck("认不出结构不写成合法零命中", items_b == [] and "结构已变" in jb
+           and "0 条" not in jb, "notes=%r" % (jb[:240],))
     finally:
         yb.fetch = orig_fetch
+
+    class _ForbiddenOpener:
+        def __init__(self):
+            self.calls = 0
+
+        def open(self, req, timeout):
+            self.calls += 1
+            raise yb.urllib.error.HTTPError(
+                req.full_url, 403, "Forbidden", {}, io.BytesIO())
+
+    opener = _ForbiddenOpener()
+    old_sleep = yb.time.sleep
+    yb.time.sleep = lambda seconds: None
+    try:
+        denied = yb.fetch(opener, "https://so.qq.com/isearch", tries=2)
+    finally:
+        yb.time.sleep = old_sleep
+    ck("HTTP 403 不重试且保留状态码", opener.calls == 1
+       and denied.get("http_status") == 403, "calls=%d resp=%r" % (opener.calls, denied))
 
     zero2 = (sk.split("## 零、元宝搜索通道", 1)[1].split("## 一、", 1)[0]
              if "## 零、元宝搜索通道" in sk else "")

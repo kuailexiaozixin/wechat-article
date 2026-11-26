@@ -22,8 +22,8 @@
     --pages 大于 1 无意义，脚本只抓一页。
   - 不做跳转还原（-r 在此通道无意义，链接已是真实地址）。
 
-反爬/限流：目前实测无需登录、无验证码；但作为外部站点仍可能限流。
-命中非常规页面（空结果 / 结构变更 / 疑似拦截）时，按 NOTE 打印处置建议并停手，不重试撞墙。
+反爬/限流：结果页、登录墙与验证码墙均出现过，不能把任一形状当成稳定保证。
+命中非常规页面（空结果 / 结构变更 / 疑似拦截）时，打印处置建议并停手，不重试撞墙。
 """
 import argparse
 import html as html_mod
@@ -99,7 +99,8 @@ def safe_mp_link(href):
         return ""
     parts = _urlsplit_safe(href.strip())
     if (parts is None or parts.scheme not in ("http", "https")
-            or parts.hostname not in MP_HOSTS or parts.port is not None):
+            or parts.hostname not in MP_HOSTS or parts.port is not None
+            or parts.username is not None or parts.password is not None):
         return ""
     return href.strip()
 
@@ -148,7 +149,11 @@ def fetch(opener, url, referer=None, tries=2):
                         "final_url": r.geturl(), "truncated": truncated}
         except Exception as e:  # URLError/HTTPError/timeout
             last = e
-            time.sleep(1.5 * (attempt + 1))
+            if (isinstance(e, urllib.error.HTTPError)
+                    and (e.code in (403, 429) or 500 <= e.code <= 599)):
+                break
+            if attempt + 1 < tries:
+                time.sleep(1.5 * (attempt + 1))
     out = {"error": "%s: %s" % (type(last).__name__, last), "final_url": None}
     if isinstance(last, urllib.error.HTTPError):
         out["http_status"] = last.code
@@ -164,6 +169,8 @@ def block_reason(resp):
     if "error" in resp:
         return None  # 传输层异常归另一类处置
     body = resp["html"]
+    if "/antispider/" in (resp.get("final_url") or ""):
+        return "疑似命中拦截标记（落地地址 /antispider/）"
     hits = [k for k in BLOCK_MARKERS if k.lower() in body.lower()]
     if any(k.lower() in body.lower() for k in BLOCK_ANCHORS):
         hits.append("antispider")
@@ -183,8 +190,8 @@ def login_wall_reason(resp):
     body = resp["html"]
     if any(k in body for k in LOGIN_WALL_ANCHORS):
         return ("这一页是要登录（登录墙），不是拦截也不是改版："
-                "so.qq.com 对未登录会话开始收公众号检索结果；"
-                "浏览器登录一次后再跑本通道即可。")
+                "so.qq.com 当前会话未提供公众号检索结果；"
+                "本脚本不读取浏览器登录态，请稍后重试或由使用方接入授权登录态。")
     return None
 
 
@@ -360,7 +367,7 @@ def search(keyword, want=10, resolve=False, sleep=1.5, log=print, window=None,
            account=None, dump_dir=None):
     """resolve 参数在本通道无意义（链接已是永久直链），保留仅为 CLI 兼容。"""
     opener = build_opener()
-    quoted = urllib.parse.quote(keyword)
+    quoted = urllib.parse.quote(keyword, safe="")
     url = SEARCH_TPL % quoted
     resp = fetch(opener, url, referer=HOME)
     if dump_dir:
@@ -369,22 +376,24 @@ def search(keyword, want=10, resolve=False, sleep=1.5, log=print, window=None,
             log("WARN 结果页未能写盘（%s）" % derr)
         else:
             log("NOTE page 已存 %s" % saved)
-    reason = block_reason(resp)
-    if reason:
-        return [], ["page 疑似被拦截：%s（本机时刻 %s，隔时重跑以这个时刻为起点）"
-                    % (reason, _stamp())]
-    wall = login_wall_reason(resp)
-    if wall:
-        return [], ["%s（本机时刻 %s）" % (wall, _stamp())]
     if "error" in resp:
-        return [], ["请求失败：%s（传输层异常，既不是拦截也不是无结果）" % resp["error"]]
+        status = ("；HTTP %s" % resp["http_status"]
+                  if resp.get("http_status") else "")
+        return [], ["请求失败：%s%s（既不是拦截也不是无结果）"
+                    % (resp["error"], status)]
     if resp.get("truncated"):
         return [], ["响应读满 %d 字节上限后截断（拿到的可能不是预期页面）" % MAX_BODY_BYTES]
     got, note = parse_results(resp["html"])
-    notes = [note] if note else []
     if not got:
-        notes.append(got and note or (note or "本页 0 条或无结果"))
-        return [], notes
+        wall = login_wall_reason(resp)
+        if wall:
+            return [], ["%s（本机时刻 %s）" % (wall, _stamp())]
+        reason = block_reason(resp)
+        if reason:
+            return [], ["page 疑似被拦截：%s（本机时刻 %s，隔时重跑以这个时刻为起点）"
+                        % (reason, _stamp())]
+        return [], [note or "未找到结果锚点：页面结构已变"]
+    notes = [note] if note else []
     if window:
         got, no_ts, out = filter_window(got, window[0], window[1])
         notes.append("时间窗口过滤：窗内 %d 条（窗口外 %d、无时间戳 %d）；"
@@ -489,7 +498,7 @@ def main():
         print(render(items, args.format, args.keyword or os.path.basename(args.fixture), notes))
         for n in notes:
             print("NOTE", n, file=sys.stderr)
-        sys.exit(0 if items else 1)
+        sys.exit(0 if any(it.get("link") for it in items) else 1)
 
     if not args.keyword:
         print("ERR 需要关键词（或 --fixture 离线解析）", file=sys.stderr)
@@ -508,7 +517,7 @@ def main():
         print(out)
     for n in notes:
         print("NOTE", n, file=sys.stderr)
-    sys.exit(0 if items else 1)
+    sys.exit(0 if any(it.get("link") for it in items) else 1)
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@ FALLBACK_CANDIDATES = 3          # 换源最多试几个候选，避免把一次
 
 
 def safe_article_url(raw):
-    """白名单校验：非 http(s)://mp.weixin.qq.com（无端口）一律置空。"""
+    """白名单校验：非 http(s)://mp.weixin.qq.com（无端口、无用户信息）一律置空。"""
     u = (raw or "").strip()
     if not u:
         return ""
@@ -71,7 +71,8 @@ def safe_article_url(raw):
         return ""
     if (parts.scheme not in ("http", "https")
             or parts.hostname not in FALLBACK_MP_HOSTS
-            or parts.port is not None):
+            or parts.port is not None or parts.username is not None
+            or parts.password is not None):
         return ""
     return u
 
