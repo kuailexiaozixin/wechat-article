@@ -8,16 +8,17 @@
                             [--fixture saved.html] [--dump DIR] [--sleep 1.5]
                             [--pages N]   # 兼容搜狗 CLI：元宝无翻页，给 N 也只抓一页
 
-与搜狗通道（search_wechat.py）的本质差异（详见 Search/SKILL.md「元宝通道」节）:
+与搜狗通道（search_wechat.py）的本质差异（详见 search/SKILL.md「元宝通道」节）:
   - 入口：https://so.qq.com/isearch?tab=weixin_article&query=<关键词>
     （通用综合搜索不带 tab；tab=weixin_article 才是公众号文章频道；
      其它可用频道：weixin_video 视频号 / xueshu 学术 / media 主流媒体 / gov 政府）
   - 返回服务端渲染的整页 HTML（非 JS 空壳），标准库 urllib 直接可抓，无需浏览器。
   - 结果里给的就是**永久直链** http(s)://mp.weixin.qq.com/s?__biz=...&mid=...&idx=...&sn=...&chksm=...#rd，
-    交给 Read/ 直接可读，**不需要像搜狗那样 -r 还原成临时票据**（搜狗的票据会过期）。
+    交给 read/ 直接可读，**不需要像搜狗那样 -r 还原成临时票据**（搜狗的票据会过期）。
   - 每条结果的"时间"是相对时间（如「1天前」「3小时前」），不是搜狗那种 Unix 时间戳；
     --after/--before 按相对时间折算到抓取时刻，粒度较粗。
-  - 每次请求只返回约 10 条，page=N 被服务端忽略（元宝为瀑布流加载、无翻页）；
+  - 每次请求返回的条数由当次页面决定（2026-11-11 记录约 10 条，2026-11-26 复量
+同一入口同一词有 30 枚结果锚），page=N 被服务端忽略（元宝为瀑布流加载、无翻页）；
     --pages 大于 1 无意义，脚本只抓一页。
   - 不做跳转还原（-r 在此通道无意义，链接已是真实地址）。
 
@@ -39,7 +40,11 @@ HOME = "https://so.qq.com/"
 SEARCH_TPL = HOME + "isearch?tab=weixin_article&query=%s"
 MP_HOSTS = ("mp.weixin.qq.com",)        # 只接受微信文章主机（http/https 均可）
 MAX_BODY_BYTES = 4 * 1024 * 1024       # 响应读满即停（正常结果页约 150KB）
-TITLE_LIMIT = 10                        # 单页结果上限（page=N 被忽略，超出无意义）
+# 2026-11-11 那次记「单页约 10 条、-n 给更大也不会多给」；2026-11-26 复量：同一
+# 入口同一词，单页有 30 枚 linkid:title 锚，`-n 20` 也真给到 20 条。所以这个数只当
+# `-n` 的默认值用，不再当作站方单页上限去声明——一页能给几条该由当次解析结果说，
+# 不由一个常数替它作保。
+TITLE_LIMIT = 10
 
 UA_POOL = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -62,7 +67,19 @@ DATE_RX = re.compile(
     r"(刚刚|昨天|前天|\d+(?:\.\d+)?\s*(?:分钟|小时|天|周|个月|月|年)前|"
     r"\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)")
 # 疑似拦截标记
-BLOCK_MARKERS = ("antispider", "环境异常", "验证码", "请完成验证", "系统检测到")
+# 拦截判据分两层。文案层（这些词只可能出现在拦截页正文）用裸子串；
+# `antispider` 这个词不是——正常结果页的 Next.js RSC 飞行数据里就带着请求参数名
+# `"antispiderToken":"…"`（2026-11-26 实测 so.qq.com 每页都有），所以它必须落在
+# 结构锚之一才算拦截，不能全文裸子串比对（旧写法把好页判成拦截，把已经解析得到的
+# 30 条结果整页丢掉）。
+BLOCK_MARKERS = ("环境异常", "验证码", "请完成验证", "系统检测到")
+BLOCK_ANCHORS = ("/antispider/", "antispider.min.js", "anti.min.css")
+
+# 登录墙（2026-11-26 16:17 实测 60,751B，title 仍是「元宝搜索」）：RSC
+# 飞行数据里带 "linkid":"login_page" 数据锚，可见区带「请登录后继续查看内容」。
+# 这一页不是拦截页、也不是结构改版——它是要登录；旧流程把它落进
+# 「未找到锚点：页面结构已变或被拦截」，把「该登录」说成「改版」，方向反了。
+LOGIN_WALL_ANCHORS = ("linkid&quot;:&quot;login_page", "请登录后继续查看内容")
 
 
 def strip_tags(s):
@@ -139,12 +156,35 @@ def fetch(opener, url, referer=None, tries=2):
 
 
 def block_reason(resp):
+    """拦截信号：返回原因字符串，未拦截返回 None。
+
+    文案层的词照旧全文找；`antispider` 只在命中 BLOCK_ANCHORS 那三枚结构锚之一时
+    才算——正常页的 RSC 飞行数据里也有 `"antispiderToken":"…"` 这种参数名，
+    把它当拦截会让 search() 在交回结果之前自己停下来。"""
     if "error" in resp:
         return None  # 传输层异常归另一类处置
     body = resp["html"]
     hits = [k for k in BLOCK_MARKERS if k.lower() in body.lower()]
+    if any(k.lower() in body.lower() for k in BLOCK_ANCHORS):
+        hits.append("antispider")
     if hits:
         return "疑似命中拦截标记（%s）" % "、".join(hits)
+    return None
+
+
+def login_wall_reason(resp):
+    """登录墙信号：返回一句话，不是登录墙返回 None。
+
+    验证码墙归 block_reason（文案锚「验证码」在那页里），结果页两路都
+    不命中——三形状各归各类（2026-11-26 一小时内三形状轮换的实测）。
+    """
+    if "error" in resp:
+        return None
+    body = resp["html"]
+    if any(k in body for k in LOGIN_WALL_ANCHORS):
+        return ("这一页是要登录（登录墙），不是拦截也不是改版："
+                "so.qq.com 对未登录会话开始收公众号检索结果；"
+                "浏览器登录一次后再跑本通道即可。")
     return None
 
 
@@ -200,8 +240,10 @@ def parse_results(page_html):
     """返回 (items, note)。无 linkid:title 锚点时说明无结果或结构变更。
 
     不依赖外层容器类名（Next.js 飞行数据里也会重复出现类名，按容器切分不可靠）：
-    直接在全页找所有标题锚点（linkid:title），再以「上一条标题末尾 ~ 下一条标题开头」
-    的区间配对本卡的公众号名（标题前）与发布时间（标题后）。
+    直接在全页找所有标题锚点（linkid:title）。每张卡的真实顺序是
+    `source 锚 → title 锚 → 下一卡 source 锚`，账号名/域名/发布日期三枚 span 都在
+    **本卡 source 锚内部**，所以账号与日期都从本卡 source 锚取；标题之后那段只用来
+    找摘要。
     """
     titles = list(TITLE_BLOCK.finditer(page_html))
     n = len(titles)
@@ -209,8 +251,8 @@ def parse_results(page_html):
     for i, tm in enumerate(titles):
         # 本卡公众号名：位于上一条标题末尾与本条标题之间（每张卡 account 在 title 之前）
         acc_region = page_html[(titles[i - 1].end() if i > 0 else 0):tm.start()]
-        # 本卡发布时间：位于本条标题末尾与下一条标题之间
-        date_region = page_html[tm.end():(titles[i + 1].start() if i + 1 < n else len(page_html))]
+        # 摘要块跟在标题之后（日期不在这里取，见下）
+        sum_region = page_html[tm.end():(titles[i + 1].start() if i + 1 < n else len(page_html))]
         href = HREF_RX.search(tm.group(1))
         raw_link = html_mod.unescape(href.group(1)) if href else ""
         link = safe_mp_link(raw_link)
@@ -219,8 +261,12 @@ def parse_results(page_html):
         # 账号链接内包着三个 span：账号名 / 域名(http://mp.weixin.qq.com) / 相对时间。
         # 账号名是第一个「既非网址、也非日期」的 span 文本。
         account = extract_account(sm.group(2)) if sm else ""
-        date_text = parse_date_text(date_region)
-        smm = SUMMARY_RX.search(date_region)
+        # 发布日期同样在本卡 source 锚的第三枚 span 里。旧写法从「本条标题末尾 ~
+        # 下一条标题开头」取，而那段里含的是**下一卡**的 source 锚，于是 published
+        # 整体左移一位（2026-11-26 真页 28/30 条错位、尾卡落到页尾别处；
+        # 2026-11-11 那份旧结构表现为「日期大面积丢失」）。
+        date_text = parse_date_text(sm.group(2)) if sm else ""
+        smm = SUMMARY_RX.search(sum_region)
         summary = strip_tags(smm.group(1)) if smm else ""
         if not title:
             continue
@@ -293,8 +339,8 @@ def pages_note(pages):
     """--pages 只为与搜狗 CLI 形状对齐而保留；给了非 1 的值要显式说明被忽略，
     免得调用方以为自己翻了页、把覆盖不足当成「元宝没收录」。"""
     if pages is not None and pages != 1:
-        return ["--pages %d 已忽略：元宝无翻页（page=N 被服务端忽略），单页最多约 %d 条"
-                % (pages, TITLE_LIMIT)]
+        return ["--pages %d 已忽略：元宝无翻页（page=N 被服务端忽略），"
+                "单页条数以当次页面实有数量为准" % pages]
     return []
 
 
@@ -327,6 +373,9 @@ def search(keyword, want=10, resolve=False, sleep=1.5, log=print, window=None,
     if reason:
         return [], ["page 疑似被拦截：%s（本机时刻 %s，隔时重跑以这个时刻为起点）"
                     % (reason, _stamp())]
+    wall = login_wall_reason(resp)
+    if wall:
+        return [], ["%s（本机时刻 %s）" % (wall, _stamp())]
     if "error" in resp:
         return [], ["请求失败：%s（传输层异常，既不是拦截也不是无结果）" % resp["error"]]
     if resp.get("truncated"):
@@ -372,7 +421,7 @@ def render(items, fmt="text", keyword="", notes=None):
             it["account"] or "-", it["published"] or "-"))
         lines.append("    链接: %s" % (it.get("resolved") or it["link"] or "-"))
         if it.get("resolve_via"):
-            lines.append("    链接性质: %s（永久直链，可直接交 Read/，无需 -r 还原）" % it["resolve_via"])
+            lines.append("    链接性质: %s（永久直链，可直接交 read/，无需 -r 还原）" % it["resolve_via"])
         if it.get("link_error"):
             lines.append("    链接问题: %s" % it["link_error"])
         if it["summary"]:
@@ -386,7 +435,8 @@ def main():
     ap = argparse.ArgumentParser(add_help=True, description=__doc__.splitlines()[0])
     ap.add_argument("keyword", nargs="?", help="搜索关键词")
     ap.add_argument("-n", type=int, default=TITLE_LIMIT,
-                    help="返回条数（默认 10；元宝单页上限约 10 条，给更大也不会多给）")
+                    help="返回条数（默认 10；单页能给多少以当次页面为准，"
+                         "2026-11-26 实测单页 30 条）")
     ap.add_argument("--pages", type=int, default=None,
                     help="兼容搜狗 CLI 的参数：元宝无翻页，给 N 也只抓一页")
     ap.add_argument("-r", "--resolve", action="store_true",
