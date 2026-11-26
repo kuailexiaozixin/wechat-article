@@ -73,7 +73,12 @@ HOME = "https://weixin.sogou.com/"
 SEARCH_TPL = HOME + "weixin?type=2&query=%s&page=%d"
 MAX_PAGE = 10          # page=11 起返回空列表（实测）
 RETRIES = 3            # 单 URL 重试上限
-BLOCK_MARKERS = ("antispider", "wappoc_appmsgcaptcha", "环境异常", "验证码拦截", "anti.min.css")
+# 与元宝那份同一处缺陷：`antispider` 这个字样不一定代表拦截。搜狗手机/桌面页的
+# 脚本与飞行数据里也带着 `antispiderToken` 这类请求参数名（2026-11-26 在元宝结果页
+# 上实测命中，同一份判据喂过去就把好页判成「点选式验证码」并停止重试），所以它必须
+# 落在结构锚之一才算；其余四枚词只可能出现在拦截页正文，照旧全文找。
+BLOCK_MARKERS = ("wappoc_appmsgcaptcha", "环境异常", "验证码拦截", "anti.min.css")
+BLOCK_ANCHORS = ("/antispider/", "antispider.min.js")
 LINK_HOST = "weixin.sogou.com"   # 结果页 href 只认这一台主机，其余一律不交付
 MP_HOST = "mp.weixin.qq.com"     # /link 还原结果只认这一台主机，其余按形态异常丢弃
 # 服务端按状态码明确拒绝/限流。与传输层抖动（超时、DNS）处置相反：
@@ -230,11 +235,17 @@ def is_block_why(how):
 
 
 def block_reason(resp):
-    """拦截信号：返回原因字符串，未拦截返回 None。"""
+    """拦截信号：返回原因字符串，未拦截返回 None。
+
+    `antispider` 只在命中 BLOCK_ANCHORS（/antispider/ 路径段、antispider.min.js）
+    时才计入——正常页里也有 `antispiderToken` 这种参数名，把它当拦截会让 search()
+    把好页判成风控、停止重试并交回空表。"""
     if "error" in resp:
         return status_reason(resp)
     body = resp["html"]
     hits = [k for k in BLOCK_MARKERS if k.lower() in body.lower()]
+    if any(k.lower() in body.lower() for k in BLOCK_ANCHORS):
+        hits.append("antispider")
     if hits:
         why = "命中反爬标记（%s）" % "、".join(hits)
         if "antispider" in hits or "wappoc_appmsgcaptcha" in hits:

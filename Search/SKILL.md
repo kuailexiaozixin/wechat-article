@@ -22,14 +22,14 @@ description: 按关键词搜索微信公众号文章，返回标题、公众号�
 **与搜狗通道的本质差异（已实测，2026-11-11）**：
 1. **链接是永久直链**：结果给的是 `http(s)://mp.weixin.qq.com/s?__biz=...&mid=...&idx=...&sn=...&chksm=...#rd`，**直接可交 `Read/` 取正文，无需像搜狗那样 `-r` 还原成临时票据**（搜狗的票据会过期）。`resolved` 字段直接置为该直链，`resolve_via="yuanbao-permanent"`。
 2. **时间显示为相对时间**（如「1天前」「3小时前」「今天」），不是搜狗那种 Unix 时间戳；`--after/--before` 按相对时间折算到抓取时刻，粒度较粗。
-3. **无翻页**：`page=N` 被服务端忽略，每次请求只返回约 10 条（`-n` 给大于 10 也不会多给），不像搜狗可翻到 100 条。`--pages` 只为与搜狗 CLI 形状对齐而保留：给非 1 的值会打 NOTE 明说「已忽略」，仍只抓一页，免得把覆盖不足当成「元宝没收录」。
-4. **反爬**：目前实测无需登录、无验证码；但连续高频请求会触发 `antispider` 拦截页（与搜狗同类标记），命中即停手、不重试，处置同搜狗。
+3. **无翻页**：`page=N` 被服务端忽略，一页给几条由当次渲染决定，不像搜狗可翻到 100 条。2026-11-11 那次记录是「约 10 条、`-n` 给大于 10 也不会多给」；**2026-11-26 复量同一入口同一词，单页有 30 枚结果锚、`-n 20` 真给到 20 条**——旧那句「不会多给」已不成立，别再照它规划取数。`--pages` 只为与搜狗 CLI 形状对齐而保留：给非 1 的值会打 NOTE 明说「已忽略」，仍只抓一页，免得把覆盖不足当成「元宝没收录」。
+4. **反爬与登录**：2026-11-26 之前实测无需登录、无验证码；当天下午同一入口开始轮换出三种形状，判据各归各类，**不要把登录墙说成改版**——①结果页（15:00 实测 30 卡）；②登录墙（16:17 实测 60,751B，title 仍是「元宝搜索」，可见区「请登录后继续查看内容」，RSC 数据里带 `"linkid":"login_page"`；`login_wall_reason` 单独认出，NOTE 提示「浏览器登录一次后再跑本通道即可」，不计入「页面改版」）；③验证码墙（16:19 起实测 4,395B anti-captcha 页，`seccodeForm`/tcaptcha，明写本机 IP 与访问时间；由 `block_reason` 文案层「验证码」锚接住，命中即停手、不重试）。另有旧记的高频 `antispider` 拦截页（与搜狗同类标记），命中即停手、不重试，处置同搜狗。**但 `antispider` 这个字样不能单独当拦截证据**：正常结果页的 Next.js RSC 飞行数据里就带着请求参数名 `"antispiderToken":"…"`（2026-11-26 实测每页都有），旧判据全文裸子串比对，于是把一页已解析出的 30 条结果当成「被拦截」整页丢掉。3.62/5.21.2 起 `block_reason` 分两层——文案层（`环境异常`/`验证码`/`请完成验证`/`系统检测到`）照旧全文找，`antispider` 必须落在结构锚之一（`/antispider/` 路径段、`antispider.min.js`、`anti.min.css`）才算；搜狗那份 `search_wechat.block_reason` 同款缺陷一并收紧（`anti.min.css` 留在文案层，只带它仍判拦截）。
 5. **不做跳转还原**：`-r` 在本通道无意义（链接已是真实地址），保留仅为 CLI 兼容。
 
 **命令**（与搜狗 `search_wechat.py` 同款 CLI，输出字段完全对齐，下游 `Read/` 无感）：
 ```bash
 python Search/scripts/yuanbao_search.py "<关键词>"                      # 列表（默认前 10 条）
-python Search/scripts/yuanbao_search.py "<关键词>" -n 20 --pages 2       # 两个实参都接受：-n 不会多给，--pages 忽略并打 NOTE
+python Search/scripts/yuanbao_search.py "<关键词>" -n 20 --pages 2       # 两个实参都接受：-n 按当次页面实有条数给，--pages 忽略并打 NOTE
 python Search/scripts/yuanbao_search.py "<关键词>" --after 2026-09-01    # 相对时间折算过滤
 python Search/scripts/yuanbao_search.py "<关键词>" --account <公众号名>   # 后置筛
 python Search/scripts/yuanbao_search.py "<关键词>" --format json -o res.json
@@ -38,7 +38,7 @@ python Search/scripts/yuanbao_search.py "<关键词>" --dump pages/         # �
 ```
 离线解析器测试见 `tests/test_yuanbao_search_parser.py`（样本 `tests/fixtures/yuanbao_weixin_article_sample.html`，来自 2026-11-11 真实返回）。该判据还守一条「文档/代码不漂移」：本节示例里出现的每个长参数，脚本必须真的用 `add_argument` 定义过——曾出现文档写 `--pages 2` 而脚本没定义、实跑直接报 `unrecognized arguments: --pages 2` 的事，加兼容参数后才闭环。
 
-**选用建议**：搜狗免费、无 Key、但反爬频繁；元宝直链更省事（免 `-r`）、无需 Key，但单页仅 10 条且可能限流。两者可任选，或先用搜狗、被拦时换元宝兜底。`Read/` 另有 `--yuanbao`：已知链接四层都读不出正文时，用标题到元宝换永久直链再试一遍（默认关，详见 `Read/SKILL.md` 第零节）。
+**选用建议**：搜狗免费、无 Key、但反爬频繁；元宝直链更省事（免 `-r`）、无需 Key，但只有一页（无翻页，条数随当次渲染，2026-11-26 实测 30 条）且可能限流。两者可任选，或先用搜狗、被拦时换元宝兜底。`Read/` 另有 `--yuanbao`：已知链接四层都读不出正文时，用标题到元宝换永久直链再试一遍（默认关，详见 `Read/SKILL.md` 第零节）。
 
 ## 一、命令
 
@@ -100,7 +100,7 @@ python Search/scripts/search_wechat.py "<关键词>" --fixture page.html   # 离
 
 | 现象 | 判定 | 脚本动作 |
 |---|---|---|
-| 页面/落地 URL 命中 `antispider`、`wappoc_appmsgcaptcha`、"环境异常"、"验证码拦截"、`anti.min.css` | 拦截 | 立即停止，不重试；`resolve` 阶段命中即中断还原并保留已拿到的列表结果 |
+| 页面命中 `wappoc_appmsgcaptcha`、"环境异常"、"验证码拦截"、`anti.min.css`，或页面/落地 URL 命中 `antispider` 的**结构锚**（`/antispider/` 路径段、`antispider.min.js`） | 拦截 | 立即停止，不重试；`resolve` 阶段命中即中断还原并保留已拿到的列表结果。`antispider` 裸字样不算——正常页的 RSC 飞行数据里有 `antispiderToken` 这种参数名（2026-11-26 实测） |
 | HTTP 状态码 403/429/503（`fetch` 把码带在 `http_status` 里） | 服务端明确拒绝/限流，按拦截处理 | NOTE 写「被拦截：服务端按状态码拒绝（HTTP 429）」并停止翻页；`-r` 期间命中同一批处置，**立即熔断后续还原**，不逐条撞 `/link` |
 | `fetch` 三次退避后仍拿不到响应（超时/DNS/连接重置），或 500 这类服务端未表态的状态码 | 传输层异常，**不是**搜狗的判定 | NOTE 写「传输层异常」并立即停止翻页；不把这种情况写成「被拦」或「本页 0 条」 |
 | 最终 URL 回到 `weixin.sogou.com/` 首页 | 参数不被接受或被引导 | 记为失败，提示检查参数（如误用 `tsn`） |
