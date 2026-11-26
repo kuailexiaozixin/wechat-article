@@ -1,5 +1,109 @@
 # CHANGELOG — wechat-article
 
+## 5.21.2（2026-11-26）元宝通道三处判据修复 + 搜狗同款共性问题（全程先红后绿）
+
+**背景**：用户要求彻查「weixin.sogou.com 公众号检索还没通」。查清了搜狗那一路确实是站点侧
+断供（三臂对照：默认 / `trust_env=False` / 不带 cookie jar，全 200 且正文 0 字节，本机代理已
+排除），但顺带量到元宝这第二通道**自己也没在出数**，而且成因是脚本自伤，与站点无关。
+
+**本版修掉四处（全部在生产/文档侧，不在站点）**：
+
+1. **假拦截吞整页结果**（`yuanbao_search.py`，`search_wechat.py` 同款）：真实结果页里
+   `antispider` 字样只出现 1 次，落在 Next.js RSC 飞行数据的请求参数名
+   `"antispiderToken":"…"` 上；旧 `block_reason` 用 `k.lower() in body.lower()` 全文裸子串
+   比对，于是把已经解析出 30 条好结果的一页判成「被拦截」并 `return []`。改为两层：文案层
+   （`环境异常`/`验证码`/`请完成验证`/`系统检测到`）照旧全文找，`antispider` 必须落在结构锚之一
+   （`/antispider/`、`antispider.min.js`、`anti.min.css`）才算。搜狗那份 `anti.min.css` 留在
+   文案层（既有判据钉住「只有 anti.min.css 的页必须判拦截」）。
+2. **卡片日期取到下一卡**：每卡真实顺序是 `source 锚 → title 锚 → 下一卡 source 锚`，账号名/
+   域名/日期三枚 span 都在**本卡 source 锚内部**；旧配对把日期区间写成「本条标题末尾~下一条
+   标题开头」，于是 2026-11-26 真页 28/30 条 `published` 拿到的是下一卡的日期，11-11 那份夹具
+   上表现为「日期大面积丢失」。改为直接从本卡 source 锚取日期。
+3. **替站点作保的单页条数**：旧声明「每次请求只返回约 10 条、`-n` 给大于 10 也不会多给」已被
+   11-26 复量推翻（同入口同词单页 30 枚结果锚、`-n 20` 真给 20 条）。`pages_note`、`-n` 的
+   help、顶部 docstring、`search/SKILL.md` 四处一并改口为「条数以当次页面为准」。
+   `TITLE_LIMIT` 降级为纯 `-n` 默认值，不再是「上限」。
+4. **登录墙被说成改版**：当日下午同一入口轮换出三种形状——结果页（15:00，30 卡）、登录墙
+   （16:17，60,720B，可见区「请登录后继续查看内容」，RSC 带 `"linkid":"login_page"`）、
+   anti-captcha 验证码墙（16:19 起，4,390B，`seccodeForm`/tcaptcha）。旧流程让登录墙落进
+   「未找到 linkid:title 锚点：页面结构已变或被拦截」，把「该登录」说成「改版」。新增
+   `login_wall_reason()` 与 `LOGIN_WALL_ANCHORS`，`search()` 在拦截支之后单独接住登录墙，
+   NOTE 写明「这一页是要登录，不是拦截也不是改版；浏览器登录一次后再跑本通道即可」。
+
+**新增判据**：`tests/test_yuanbao_block_and_date.py`（29 项，全程离线，按仓库约定暴露
+`run()`）——真结果页不误判（含「字样确在 `antispiderToken` 语境」这一条取证）、只带
+`antispiderToken` 的极小页不误判、四枚真拦截形状仍判拦截（防矫枉过正）、日期取本卡口径、
+三形状各归各类、`-n`/`pages_note`/SKILL 三处不再替单页上限作保、搜狗同款共性问题两枚。
+新增三枚真页存证夹具（结果页 351,193B / 登录墙 60,720B / 验证码墙 4,390B）；**进仓前已脱敏**：
+页面里明写的本机公网 IP 打码为 `0.0.0.0`、`data-uid` 打码为 `REDACTED-UID`，脱敏后全套判据重跑仍全绿。
+
+**验证**：TDD 全程——改码脚本先证红（12 项红、无崩溃），改后 0 红；登录墙那两处先证红
+（`login_wall_reason` 不存在、NOTE 说成「结构已变」），补判据后 7/7 绿。仓库全量门按本仓
+文档头部口径跑（`set PYTHONUTF8=1 && python tests/run_all.py`）：**15 个判据文件全部通过**。
+（本轮修订过程中曾把 `test_b1_fill`/`test_figure_plan`/`test_p0_gates` 三枚记成「Write 侧
+既有欠账」，复查后**撤回该结论**：那是编码环境误判——这三枚判据比对的是被测脚本**子进程**
+输出的中文字样，`python -X utf8` 只修父进程自身解码、不传递给子进程；按文档口径设
+`PYTHONUTF8=1`（或 `PYTHONIOENCODING=utf-8`）后子进程继承同一环境，三枚全绿。判据本身
+没有缺陷，本轮未改动这三枚判据及其被测件。）
+
+**未在本轮处理（既有欠账，如实记下）**：安装树顶层子技能目录名是大写（`Search`、`Read`、
+`Write` 三个目录名本身），发布线按 gh skill 的要求全小写。除目录名之外，两侧文档内还有约
+45 枚文件存在**纯路径引用大小写漂移**——安装侧已在 bde7122 把文档内引用归一成小写，发布线
+`main` 仍留旧的大写引用（发布树 CHANGELOG 自身就有 152 处）。本轮只交付检索侧相关文件、且
+只手工落本轮改动，未跑全量同步，避免把写作侧改动面卷进这一版。
+
+## 5.21.1（2026-11-17）纠正 B5 标题长度判据：64B 非硬上限，改三档（实测 87B 全串可推）
+
+**背景**：5.21.0 重推税会文时用全串标题（87 字节），B5 `check_draft.py` 的「title<=64B」
+判据报 FAIL。但平台实据推翻该口径——已发布文章
+（https://mp.weixin.qq.com/s/gLM5x7Tm4m8HJX5wVsYxUw）标题即 87 字节全串、正常下发未截断；
+当前新推草稿 draft-get 回读标题亦为完整 87 字节。证明微信草稿 title 上限 ≥87B，
+「≤64B 硬 FAIL」是过严误设。
+
+**本版改动**：`scripts/check_draft.py` 的标题长度判据由「≤64B 否则 FAIL」改为三档：
+`≤64B PASS / 64~128B WARN（实测 87B 可推，留余量）/ >128B FAIL`；docstring 同步。
+不再把全串标题误报为阻断项。
+
+**验证**：`tests/run_all.py` 14/14 全绿（含 `test_wx_normalization` 跑 check_draft、
+`test_p0_gates` source_consistency，标题判据短例仍走 PASS 分支不受影响）。
+
+## 5.21.0（2026-11-17）平台实测证伪「表格整表丢失」、移除 <table> 红线，再删「下文」禁词
+
+**背景**：用户质疑技能文档「`<table>` 在微信端整表不渲染/整表丢失」是把历史经验当平台事实，
+要求做隔离实测。本次用独立探针草稿（专门塞 `<table>` + 关键数值 111.17、142.08）走
+`draft-add` + `draft-get` 回读，确认微信草稿 API 通道对 `<table>/<thead>/<tbody>/<tr>/<td>`
+原样保留、单元格数值完整。据此移除 `<table>` 红线，并顺带把「下文」从禁词表再删一档。
+
+**本版改动**：
+
+1. **移除 `<table>` ERROR 红线**：`validate_wx_html.py` 的 `FORBIDDEN_TAGS` 删去
+   `<table>` 这条 ERROR 规则，改以注释记录平台实测依据。`wx-html-redlines.md` 的
+   `<table>` 行由 ERROR 改为「放行」并注明实测。`wx-html-templates.md`、`image-flow-steps.md`、
+   `gen_table.py` 的 docstring 由「微信不渲染 <table>、表格一律截图」改为「实测保留 <table>
+   可直推；gen_table.py 截图作为移动端最稳妥展示的可选路径」。保留 `display:table*` 伪表格
+   ERROR 红线不动——那是 div 伪表格的渲染问题，与真 `<table>` 标签无关。
+2. **P0 推送闸口测试调整**：`test_p0_gates.py` 原以「含 `<table>` 必须被拦」验证闸口；
+   `<table>` 放行后，改用新增夹具 `wx_block_style.html`（含 `<style>`，仍触发 ERROR）验证
+   「校验 ERROR 非 0 即取 token 前拦截」，并把 `wx_block_table.html` 的期望改为「不拦截」。
+   `test_validate_rules.py` 删去 `<table>` 的 fixture 行（规则已移除）。
+3. **禁词表再删「下文」**：`BANNED_WORDS` 由 13 词减到 12 词。`tests/test_validate_rules.py`
+   的 `BANNED_FIXTURE` 由「下文介绍…」改为「前文介绍…」（仍在表内），`gotchas.md` D2、
+   `wx-html-redlines.md` 举例同步去掉「下文」。
+4. **readback-verification.md 复核**：该文件本就只讲 `<img>` 归一化与「标准化改写≠内容丢失」，
+   未把「表格整表丢失」写成结论，无需改动；本次顺带确认其「正文与源逐字比对」判据对
+   保留 `<table>` 的稿件仍然成立（回读保留 table，归一化比对不受影响）。
+
+**判据同步**：`references/gotchas.md`、`Write/references/b3-acceptance/wx-html-redlines.md`、
+`Write/references/b2-typeset/wx-html-templates.md`、`Write/references/b1-images/image-flow-steps.md`、
+`Write/references/b1-images/scripts/gen_table.py`、`tests/test_validate_rules.py`、
+`tests/test_p0_gates.py` + 新夹具 `wx_block_style.html`、`Write/references/b5-readback/
+readback-verification.md` 共 9 处。
+
+**验证**：修复前 `tests/run_all.py` 14/14 全绿；修复后仍 14/14 全绿、无 SKIP；
+dry-run 校验「含 `<table>` + 下文」样例 0 ERROR（仅「全文无 <img>」WARNING）；
+`wx_block_table.html` 经 `wx_draft_push.py` 闸口不再被拦（want_blocked=False 通过）。
+
+
 ## 5.20.0（2026-11-17）按用户口径收窄禁用词、取消固定封面脚本
 
 **背景**：用户复盘前几篇的实际写作与配图后，明确要求两件事：一是禁用词表里那些套话与顺序词

@@ -38,7 +38,9 @@
 
 ## 5. 拦截页长什么样
 
-脚本侧能确证的只有标记（`antispider`、`wappoc_appmsgcaptcha`、"环境异常"、"验证码拦截"、`anti.min.css`）。仓库样本 `tests/fixtures/sogou_antispider_sample.html` 里，正文是「当前环境异常，完成验证后即可继续访问」，验证由页面自带的 `static/js/antispider.min.js` 驱动；人工打开该页所见是按顺序点选汉字，不是可提交的文本验证码框。无论哪种，脚本层都没有可自动完成的填写动作，所以命中时唯一正确处置是**停手**：把已拿到的列表结果照常交付，需要继续时由用户在浏览器里人工完成一次验证再跑。
+脚本侧能确证的只有标记。2026-11-26 起判据分两层：文案层（`wappoc_appmsgcaptcha`、"环境异常"、"验证码拦截"、`anti.min.css`）照旧全文找；`antispider` 这个词**不再单独当拦截证据**——真实结果页的 Next.js 飞行数据里每个请求都带参数名 `"antispiderToken":"…"`（本机当天两张真结果页各命中 1 次、都落在这一处），旧写法用全文裸子串比对会把已经解析出 30 条好结果的一页整页丢掉；现在 `antispider` 必须落在结构锚之一（`/antispider/`、`antispider.min.js`）才算。仓库样本 `tests/fixtures/sogou_antispider_sample.html` 里，正文是「当前环境异常，完成验证后即可继续访问」，验证由页面自带的 `static/js/antispider.min.js` 驱动；人工打开该页所见是按顺序点选汉字，不是可提交的文本验证码框。无论哪种，脚本层都没有可自动完成的填写动作，所以命中时唯一正确处置是**停手**：把已拿到的列表结果照常交付，需要继续时由用户在浏览器里人工完成一次验证再跑。
+
+2026-11-26 补充：这层判据在 `search_wechat.py` 与 `yuanbao_search.py`（元宝通道）里各有一份，同一形状；元宝那侧另备 `login_wall_reason()` 单独认登录墙（见 `Search/SKILL.md` 第零节差异 4）。同日真拦截页在元宝侧的样本是 `yuanbao_anticaptcha_20261126.html`（anti-captcha 墙，明写本机 IP 与访问时间，进仓前已脱敏）。
 
 `anti.min.css` 这个标记在该样本里实存（拦截页自带 `static/css/anti.min.css`），在本机两张真实结果页切片里 0 次命中，加进标记集不会把好页面判成拦截（`tests/test_search_parser.py` 第 12 节两个方向都断言）。
 
