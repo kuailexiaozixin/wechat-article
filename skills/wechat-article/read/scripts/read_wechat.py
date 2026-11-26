@@ -8,7 +8,7 @@
 
 四层渐进（逐层降级，以「非空正文」为唯一成功判据）:
     1 Mobile UA 直连        2 Desktop UA + Cookie Session
-    3 完整浏览器 Headers    4 CDP 本机 Edge（验证墙场景，连接细节见 Read/references/cdp-edge.md）
+    3 完整浏览器 Headers    4 CDP 本机 Edge（验证墙场景，连接细节见 read/references/cdp-edge.md）
 
 四层之外还可选「元宝换源兜底」(--yuanbao，默认关)：四层全失败但页面给过标题时，
 拿标题去元宝搜索（so.qq.com 公众号频道）换一批永久直链，逐个重试取正文。
@@ -55,13 +55,13 @@ DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
 # 换源兜底拿到的 URL 来自外部搜索结果页，属不可信输入：只放行 mp.weixin.qq.com。
-# 这道门在 Read 侧独立实现，不依赖 Search/ 的内部函数——那边改版不能把本脚本的请求目标带歪。
+# 这道门在 Read 侧独立实现，不依赖 search/ 的内部函数——那边改版不能把本脚本的请求目标带歪。
 FALLBACK_MP_HOSTS = ("mp.weixin.qq.com",)
 FALLBACK_CANDIDATES = 3          # 换源最多试几个候选，避免把一次失败放大成连环请求
 
 
 def safe_article_url(raw):
-    """白名单校验：非 http(s)://mp.weixin.qq.com（无端口）一律置空。"""
+    """白名单校验：非 http(s)://mp.weixin.qq.com（无端口、无用户信息）一律置空。"""
     u = (raw or "").strip()
     if not u:
         return ""
@@ -71,7 +71,8 @@ def safe_article_url(raw):
         return ""
     if (parts.scheme not in ("http", "https")
             or parts.hostname not in FALLBACK_MP_HOSTS
-            or parts.port is not None):
+            or parts.port is not None or parts.username is not None
+            or parts.password is not None):
         return ""
     return u
 
@@ -133,7 +134,7 @@ def layer3(url):
     })
 
 
-# ---------------- 第 4 层：CDP（按 Read/references/cdp-edge.md 固化的连接序列） ----------------
+# ---------------- 第 4 层：CDP（按 read/references/cdp-edge.md 固化的连接序列） ----------------
 
 DEVTOOLS_ENV = "WX_EDGE_DEVTOOLS_PORT_FILE"
 
@@ -441,7 +442,7 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
         diag.append("[yuanbao] 四层失败，尝试用标题「%s」去元宝搜索换源" % title)
         try:
             yb_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                   "..", "..", "Search", "scripts")
+                                   "..", "..", "search", "scripts")
             if yb_path not in sys.path:
                 sys.path.insert(0, yb_path)
             import yuanbao_search as yb
@@ -535,8 +536,8 @@ def main():
             print("LAYER %s · 正文 %d 字 · 解析 %s" % (r["layer"], r["chars"], r["parse_mode"]),
                   file=sys.stderr)
         else:
-            print("FAIL 四层均未取到合格正文——按 Read/references/cdp-edge.md 确认 Edge 调试端口，"
-                  "或加 --yuanbao 用标题去元宝换源、或改用 Search/ 换来源；勿对本 URL 继续重试。",
+            print("FAIL 四层均未取到合格正文——按 read/references/cdp-edge.md 确认 Edge 调试端口，"
+                  "或加 --yuanbao 用标题去元宝换源、或改用 search/ 换来源；勿对本 URL 继续重试。",
                   file=sys.stderr)
     sys.exit(0 if r["ok"] else 1)
 

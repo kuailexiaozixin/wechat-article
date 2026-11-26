@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Read/ 元宝换源兜底的离线判据（不联网、不起浏览器、不改真机状态）。
+"""read/ 元宝换源兜底的离线判据（不联网、不起浏览器、不改真机状态）。
 
 运行: python tests/test_read_yuanbao_fallback.py
 全量: python tests/run_all.py     # 本文件按仓库约定暴露 run()
@@ -23,8 +23,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, os.pardir))
-READ_SRC = os.path.join(ROOT, "Read", "scripts", "read_wechat.py")
-READ_SKILL = os.path.join(ROOT, "Read", "SKILL.md")
+READ_SRC = os.path.join(ROOT, "read", "scripts", "read_wechat.py")
+READ_SKILL = os.path.join(ROOT, "read", "SKILL.md")
 ARTICLE_FIXTURE = os.path.join(HERE, "fixtures", "mp_article_sample.html")
 
 ORIG = "https://mp.weixin.qq.com/s?__biz=ORIG&mid=1&idx=1&sn=dead"
@@ -135,6 +135,8 @@ def run():
        R.safe_article_url("https://mp.weixin.qq.com.evil.example/s?x=1") == "")
     ck("拒绝带端口的 mp.weixin",
        R.safe_article_url("https://mp.weixin.qq.com:8080/s?x=1") == "")
+    ck("拒绝带用户信息的 mp.weixin",
+       R.safe_article_url("https://user:pass@mp.weixin.qq.com/s?x=1") == "")
     ck("拒绝非法 IPv6 主机（urlsplit 会抛）",
        R.safe_article_url("https://[mp.weixin.qq.com/s?x=1") == "")
     ck("拒绝非 http(s) 协议", R.safe_article_url("javascript:alert(1)") == "")
@@ -251,7 +253,7 @@ def run():
        "yuanbao_fallback=args.yuanbao" in src)
     ck("递归调用显式关闭兜底（不回环）",
        "yuanbao_fallback=False)" in src or "yuanbao_fallback=False\n" in src)
-    ck("Read/SKILL.md 写到了 --yuanbao",
+    ck("read/SKILL.md 写到了 --yuanbao",
        "--yuanbao" in _read(READ_SKILL))
 
     print("\nRead 元宝兜底判据：%d 项失败" % len(fails))
