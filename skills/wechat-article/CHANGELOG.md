@@ -1,5 +1,15 @@
 # CHANGELOG — wechat-article
 
+## 5.23.0（2026-11-27）search/Read 可靠性与安全边界修复
+
+- `search/scripts/yuanbao_search.py`：`-n` 名额优先保留有效微信直链；合法零命中只认真实 HTML 开始标签中的 `js-results`/`result-card` 类词元，脚本字符串与相似类名不再冒充结果容器；非法绝对日期不再被 `mktime` 归一化；链接白名单安全拒绝非法端口；`-n` 非正整数退 2，fixture 与输出文件读写失败受控退 1。
+- `read/scripts/read_wechat.py`：原始 URL、换源 URL 与 HTTP 重定向每一跳均过微信主机白名单，拒绝端口、用户信息和非法 IPv6；`HTTPError` 不再补发，`--timeout` 透传前三层与 CDP；单次 HTTP 响应最多读取 4 MiB；元信息实体在解析阶段解码，HTTP/CDP 后续空壳页不得覆盖先前有效字段；正文先解码实体再统计非空白字符，实体编码后的验证墙标记同样判拦截。
+- Read 无 bs4 分支改用标准库 `HTMLParser` 定位真实正文 `div`，支持单引号、双引号与无引号属性，拒绝 `data-id`、相似类名和脚本字符串伪装；正文实体同步解码。frontmatter 字符串按 JSON 双引号字符串编码，引号、反斜杠和换行可无损还原。
+- CDP 在成功、`attachToTarget` 失败与 `Runtime.evaluate` 异常路径均 best-effort 关闭已创建 target，WebSocket 始终关闭；`Target.closeTarget` 与 `ws.close()` 各自的清理异常都不会覆盖原始异常或已取得正文。fixture 读取与结果文件写入失败均受控退 1，不打印 traceback。
+- `search/SKILL.md`、`read/SKILL.md`、`read/references/cdp-edge.md` 与根 `SKILL.md` 同步上述契约，根版本升为 5.23.0。元宝结果改称“当前微信文章直链”，不再把 `yuanbao-permanent` 兼容字段解释成平台永久有效承诺。
+- 验证按功能单元先红后绿；修改前全量基线 15/15 通过，修复后全量回归仍为 15 个判据文件全部通过、0 跳过、0 失败。隔离副本树做 24 个撤销修复的变异体，24/24 均被对应测试杀死，未在仓库源文件上做变异。
+- 同日低频真实探测中，一发元宝搜索成功解析 26 条有效直链并交付前 3 条；下一发返回验证码页后立即停止，未绕过验证码。首次成功页未留档，摘要与首条日期空缺的成因尚未定论，本轮不把它记成已确认的解析缺陷。
+
 ## 5.22.0（2026-11-26）公众号搜索切换为元宝单通道
 
 - `search/SKILL.md` 移除搜狗微信主通道与跳转还原流程，统一指向 `search/scripts/yuanbao_search.py`；根 `SKILL.md` 的路由与版本同步为 5.22.0。

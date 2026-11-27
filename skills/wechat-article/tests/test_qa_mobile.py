@@ -14,9 +14,9 @@ SKIP = None      # run_all.py 读它：非空即计为「跳过」而非「通�
 
 
 def _load():
-    path = os.path.join(HERE, os.pardir, "Write", "references", "b3-acceptance",
+    path = os.path.join(HERE, os.pardir, "write", "references", "b3-acceptance",
                          "scripts", "qa_mobile.py")
-    sys.path.insert(0, os.path.join(HERE, os.pardir, "Write", "references",
+    sys.path.insert(0, os.path.join(HERE, os.pardir, "write", "references",
                                "b3-acceptance", "scripts"))
     spec = importlib.util.spec_from_file_location("qa_mobile", path)
     mod = importlib.util.module_from_spec(spec)

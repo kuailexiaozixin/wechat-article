@@ -52,7 +52,7 @@ def find_ref_script(name):
     for _ in range(8):
         for cand in (os.path.join(d, name),
                      os.path.join(d, "scripts", name),
-                     os.path.join(d, "Write", "scripts", name)):
+                     os.path.join(d, "write", "scripts", name)):
             if os.path.isfile(cand):
                 return cand
         up = os.path.dirname(d)

@@ -12,7 +12,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, os.pardir))
-SCRIPT = os.path.join(ROOT, "Write", "references", "b1-images", "scripts", "figure_plan.py")
+SCRIPT = os.path.join(ROOT, "write", "references", "b1-images", "scripts", "figure_plan.py")
 
 
 def run_script(*args):

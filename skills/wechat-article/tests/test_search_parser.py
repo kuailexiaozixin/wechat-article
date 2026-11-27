@@ -4,6 +4,8 @@
 旧文件名只保留调用兼容：解析、页面判据、渲染与 CLI 必须委托 yuanbao_search，
 不得留下第二套搜狗抓取、/link 还原或分页实现。
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -35,6 +37,26 @@ def _cli(*extra):
         [sys.executable, "-X", "utf8", SCRIPT, "--fixture", FIXTURE] + list(extra),
         capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
     return p.returncode, p.stdout or "", p.stderr or ""
+
+
+def _main(*extra):
+    old_argv, old_search = sys.argv, yb.search
+    stdout, stderr = io.StringIO(), io.StringIO()
+    items, note = yb.parse_results(_read(FIXTURE))
+    yb.search = lambda *args, **kwargs: (items, [note])
+    sys.argv = [SCRIPT] + list(extra)
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                S.main()
+            except SystemExit as exc:
+                rc = exc.code
+            except Exception as exc:
+                rc = 1
+                print("%s: %s" % (type(exc).__name__, exc), file=sys.stderr)
+    finally:
+        sys.argv, yb.search = old_argv, old_search
+    return rc, stdout.getvalue(), stderr.getvalue()
 
 
 def run():
@@ -199,10 +221,29 @@ def run():
        "rc=%d err=%s" % (rc, se[:160]))
     rc, so, se = _cli("--account", "   ")
     ck("CLI 空白账号退 2", rc == 2, "rc=%d err=%s" % (rc, se[:120]))
+    for value in ("0", "-1"):
+        rc, so, se = _cli("-n", value)
+        ck("CLI -n %s 作为参数错误退 2" % value,
+           rc == 2 and "-n" in se and "Traceback" not in se,
+           "rc=%d err=%s" % (rc, se[:160]))
     rc, so, se = _cli("税务", "--fixture", os.path.join(FIX, "__missing_yuanbao__.html"))
     ck("CLI 缺失 fixture 退 1", rc == 1 and "fixture 文件不存在" in se,
        "rc=%d err=%s" % (rc, se[:120]))
     with tempfile.TemporaryDirectory() as tmp:
+        rc, so, se = _cli("--fixture", tmp)
+        ck("CLI fixture 指向目录时受控退 1",
+           rc == 1 and "fixture" in se and "Traceback" not in se,
+           "rc=%d err=%s" % (rc, se[:160]))
+        rc, so, se = _main("税务", "-o", tmp, "--format", "json")
+        ck("CLI 输出路径不可写时受控退 1",
+           rc == 1 and "写入失败" in se and "Traceback" not in se,
+           "rc=%d err=%s" % (rc, se[:160]))
+        out_path = os.path.join(tmp, "result.json")
+        rc, so, se = _main("税务", "-o", out_path, "--format", "json")
+        ck("CLI 输出文件正常时仍写入并退 0",
+           rc == 0 and os.path.isfile(out_path) and
+           json.loads(_read(out_path)).get("count") == len(items),
+           "rc=%d err=%s" % (rc, se[:160]))
         bad = os.path.join(tmp, "invalid-links.html")
         with open(bad, "w", encoding="utf-8", newline="\n") as f:
             f.write('<div class="js-results">'
@@ -217,6 +258,22 @@ def run():
         ck("CLI 无有效链接时仍保留 link_error 诊断",
            payload.get("items", [{}])[0].get("link_error"),
            "out=%s" % so[:200])
+
+        mixed = os.path.join(tmp, "mixed-links.html")
+        with open(mixed, "w", encoding="utf-8", newline="\n") as f:
+            f.write('<div class="js-results">'
+                    '<a data-x="linkid&quot;:&quot;source&quot;"><span>甲</span></a>'
+                    '<a href="https://evil.example/x" '
+                    'data-x="linkid&quot;:&quot;title&quot;">无效外链</a>'
+                    '<a data-x="linkid&quot;:&quot;source&quot;"><span>乙</span></a>'
+                    '<a href="https://mp.weixin.qq.com/s?k=2" '
+                    'data-x="linkid&quot;:&quot;title&quot;">有效文章</a></div>')
+        rc, so, se = _cli("--fixture", mixed, "-n", "1", "--format", "json")
+        payload = json.loads(so) if so.strip().startswith("{") else {}
+        ck("fixture CLI 的 -n 优先保留有效直链",
+           rc == 0 and payload.get("count") == 1 and
+           payload.get("items", [{}])[0].get("title") == "有效文章",
+           "rc=%d out=%s err=%s" % (rc, so[:200], se[:160]))
 
     print("\nsearch_wechat 元宝兼容入口测试：%d 项失败" % len(fails))
     for f in fails:

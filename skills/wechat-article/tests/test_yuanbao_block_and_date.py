@@ -21,6 +21,7 @@
 import io
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, os.pardir))
@@ -169,6 +170,16 @@ def run():
     ck("旧夹具 #0 取到本卡「1天前」（旧逻辑取的也是 #0，此条只防回归）",
        bool(old_dates[0]), "实得 %r" % (old_dates[0],))
 
+    leap_day = yb.to_epoch("2024-02-29", now=0)
+    ck("合法闰日仍按本地零点换算",
+       leap_day == int(time.mktime((2024, 2, 29, 0, 0, 0, 0, 0, -1))),
+       "实得 %r" % (leap_day,))
+    for invalid in ("2026-02-29", "2026-02-31", "2026-04-31",
+                    "2026-13-01", "2026-00-10", "2026-01-00", "0000-01-01"):
+        ck("非法绝对日期不得归一化：%s" % invalid,
+           yb.to_epoch(invalid, now=0) is None,
+           "实得 %r" % (yb.to_epoch(invalid, now=0),))
+
     # ---------- 五、兼容入口必须共用元宝判据，不能留第二套搜狗实现 ----------
     ck("兼容入口 block_reason 直接委托元宝", compat.block_reason is yb.block_reason)
     ck("兼容入口 login_wall_reason 直接委托元宝",
@@ -271,6 +282,20 @@ def run():
         jb = "\n".join(notes_b)
         ck("认不出结构不写成合法零命中", items_b == [] and "结构已变" in jb
            and "0 条" not in jb, "notes=%r" % (jb[:240],))
+        script_only = '<html><script>"result-card"</script></html>'
+        items_s, note_s = yb.parse_results(script_only)
+        ck("脚本字符串不伪装成零结果容器", items_s == [] and "0 条" not in note_s
+           and "结构已变" in note_s, "note=%r" % note_s)
+        for label, container in (
+                ("双引号", '<div class="js-results"></div>'),
+                ("单引号", "<div class='js-results'></div>"),
+                ("无引号", "<div class=js-results></div>")):
+            items_c, note_c = yb.parse_results(container)
+            ck("真实 HTML 结果容器仍判零命中（%s）" % label,
+               items_c == [] and "0 条" in note_c, "note=%r" % note_c)
+        items_t, note_t = yb.parse_results('<div class="not-js-results"></div>')
+        ck("相似类名不冒充结果容器", items_t == [] and "0 条" not in note_t,
+           "note=%r" % note_t)
     finally:
         yb.fetch = orig_fetch
 

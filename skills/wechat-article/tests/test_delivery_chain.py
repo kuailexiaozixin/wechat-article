@@ -27,13 +27,13 @@ def _load(name, relpath):
 
 
 def run():
-    ap = _load("acceptance_pack", os.path.join("Write", "references", "b3-acceptance",
+    ap = _load("acceptance_pack", os.path.join("write", "references", "b3-acceptance",
                                                "scripts", "acceptance_pack.py"))
-    pg = _load("push_gate", os.path.join("Write", "references", "b4-push",
+    pg = _load("push_gate", os.path.join("write", "references", "b4-push",
                                          "scripts", "push_gate.py"))
-    rb = _load("readback_check", os.path.join("Write", "references", "b5-readback",
+    rb = _load("readback_check", os.path.join("write", "references", "b5-readback",
                                               "scripts", "readback_check.py"))
-    ms = _load("manual_signoff", os.path.join("Write", "references", "b3-acceptance",
+    ms = _load("manual_signoff", os.path.join("write", "references", "b3-acceptance",
                                               "scripts", "manual_signoff.py"))
 
     tmp = tempfile.mkdtemp(prefix="deliver-chain-")

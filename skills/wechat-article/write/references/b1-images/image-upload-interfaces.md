@@ -24,7 +24,7 @@ summary: B1 配图上传的接口口径、图片规格限制、批量上传与�
 
 - **正文图**：仅支持 jpg / png，且必须 **< 1MB**。格式不符报 `40005`，尺寸超限报 `40009`。
   大图是正文图的头号失败点——先压缩再上传，不要指望接口宽容。压缩用 `compress_img.py`：
-  `python Write/references/b1-images/scripts/compress_img.py <img>`（默认压到 950KB、另存
+  `python write/references/b1-images/scripts/compress_img.py <img>`（默认压到 950KB、另存
   `<stem>_min.png`；`--in-place` 就地覆盖原图）。
 - **封面**：**10MB**，支持 bmp/png/jpg/jpeg/gif。比例 **2.35:1**（900×383）在大卡上展示最佳；
   建议宽构图（如 2048×880），裁剪损失小。
@@ -53,17 +53,17 @@ mmbiz URL**。禁止先写本地路径再事后替换：本地路径一旦误推
 禁止再生成「本地预览版」或「待推送版」等第二份 HTML 交付物。
 
 若尚未回填（仍是 `__MMP__` 占位）又需要本地核图：
-`python Write/references/b3-acceptance/scripts/wrap_preview.py article-wx.html --figures <配图目录>`
+`python write/references/b3-acceptance/scripts/wrap_preview.py article-wx.html --figures <配图目录>`
 把占位临时换成 data URI，**只作用于系统临时目录里的预览副本，绝不写回原文件**，也不算交付物。
 B3 静态闸的 `check_single_artifact.py` 会检查稿件目录里是否多出第二份 HTML。
 
 ## 批量上传
 
-多图场景用 `Write/references/b1-images/scripts/upload_imgs.py`，不要逐张手敲：
+多图场景用 `write/references/b1-images/scripts/upload_imgs.py`，不要逐张手敲：
 
 ```bash
-python Write/references/b1-images/scripts/upload_imgs.py --html "<article-wx.html>" [--map mmbiz_map.json]
-python Write/references/b1-images/scripts/upload_imgs.py --img a.png b.png
+python write/references/b1-images/scripts/upload_imgs.py --html "<article-wx.html>" [--map mmbiz_map.json]
+python write/references/b1-images/scripts/upload_imgs.py --img a.png b.png
 ```
 
 - 自动扫描 HTML 内的本地图片并逐个上传、打印 mmbiz URL；也可用 `--img` 直接给图片列表。
@@ -99,7 +99,7 @@ python Write/references/b1-images/scripts/upload_imgs.py --img a.png b.png
 `uploadimg` 返回的 `mmbiz.qpic.cn` URL，官方页只给 `url` 字段、**未写有效期**，本技能按长期可用
 处理并定期抽查。若发现草稿或已发文章图片不显示：重新 `uploadimg` → 替换 HTML 中的旧 URL →
 `draft-update` 重推。每次换会话批量处理前，用 `check_urls.py` 跑一轮体检：
-`python Write/references/b1-images/scripts/check_urls.py --map mmbiz_map.json [--html article-wx.html]`
+`python write/references/b1-images/scripts/check_urls.py --map mmbiz_map.json [--html article-wx.html]`
 （逐条 HTTP GET 报状态码；`--html` 额外核正文引用的 mmbiz URL 是否都在 map 里，防漏传）。
 
 ## 排障（本阶段常见错误的结论已内联，溯源见根 `references/gotchas.md`）

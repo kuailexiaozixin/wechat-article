@@ -13,7 +13,7 @@
     （通用综合搜索不带 tab；tab=weixin_article 才是公众号文章频道；
      其它可用频道：weixin_video 视频号 / xueshu 学术 / media 主流媒体 / gov 政府）
   - 返回服务端渲染的整页 HTML（非 JS 空壳），标准库 urllib 直接可抓，无需浏览器。
-  - 结果里给的就是**永久直链** http(s)://mp.weixin.qq.com/s?__biz=...&mid=...&idx=...&sn=...&chksm=...#rd，
+  - 结果里直接给微信文章链接 http(s)://mp.weixin.qq.com/s?__biz=...&mid=...&idx=...&sn=...&chksm=...#rd；该形态不构成永久有效承诺。
     交给 read/ 直接可读，**不需要像搜狗那样 -r 还原成临时票据**（搜狗的票据会过期）。
   - 每条结果的"时间"是相对时间（如「1天前」「3小时前」），不是搜狗那种 Unix 时间戳；
     --after/--before 按相对时间折算到抓取时刻，粒度较粗。
@@ -26,7 +26,9 @@
 命中非常规页面（空结果 / 结构变更 / 疑似拦截）时，打印处置建议并停手，不重试撞墙。
 """
 import argparse
+from datetime import datetime
 import html as html_mod
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -86,6 +88,26 @@ def strip_tags(s):
     return html_mod.unescape(TAG_RX.sub("", s or "")).strip()
 
 
+class _ResultContainerParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.found = False
+
+    def handle_starttag(self, tag, attrs):
+        classes = dict(attrs).get("class", "").split()
+        if any(name in ("js-results", "result-card") for name in classes):
+            self.found = True
+
+
+def _has_result_container(page_html):
+    parser = _ResultContainerParser()
+    try:
+        parser.feed(page_html)
+    except Exception:
+        return False
+    return parser.found
+
+
 def _urlsplit_safe(u):
     try:
         return urllib.parse.urlsplit(u)
@@ -98,8 +120,14 @@ def safe_mp_link(href):
     if not href:
         return ""
     parts = _urlsplit_safe(href.strip())
-    if (parts is None or parts.scheme not in ("http", "https")
-            or parts.hostname not in MP_HOSTS or parts.port is not None
+    if parts is None:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    if (parts.scheme not in ("http", "https")
+            or parts.hostname not in MP_HOSTS or port is not None
             or parts.username is not None or parts.password is not None):
         return ""
     return href.strip()
@@ -236,9 +264,10 @@ def to_epoch(date_text, now=None):
     am = re.match(r"^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$", s)
     if am:
         try:
-            return int(time.mktime((int(am.group(1)), int(am.group(2)),
-                                    int(am.group(3)), 0, 0, 0, 0, 0, -1)))
-        except Exception:
+            year, month, day = (int(am.group(i)) for i in (1, 2, 3))
+            datetime(year, month, day)
+            return int(time.mktime((year, month, day, 0, 0, 0, 0, 0, -1)))
+        except (ValueError, OverflowError, OSError):
             return None
     return None
 
@@ -286,7 +315,7 @@ def parse_results(page_html):
                           if epoch else ""),
             "timestamp": epoch,
             "link": link,
-            "resolved": link,                 # 已是永久直链，无需还原
+            "resolved": link,                 # 当前结果已给文章直链，无需还原
             "resolve_via": "yuanbao-permanent" if link else "",
             "resolved_at": int(time.time()) if link else None,
         }
@@ -300,7 +329,7 @@ def parse_results(page_html):
         if n_ok != len(items):
             note += "（其余链接非微信主机，已置 link_error）"
         return items, note
-    if "js-results" in page_html or "result-card" in page_html:
+    if _has_result_container(page_html):
         return [], "本页 0 条：该词在公众号频道无结果"
     return [], "未找到 linkid:title 锚点：页面结构已变或被拦截"
 
@@ -338,6 +367,15 @@ def filter_account(items, account):
     return keep, len(items) - len(keep)
 
 
+def limit_results(items, want):
+    """有效直链优先，无效条目只在有空额时保留作诊断。"""
+    if want <= 0:
+        return []
+    linked = [it for it in items if it.get("link")]
+    unlinked = [it for it in items if not it.get("link")]
+    return (linked + unlinked)[:want]
+
+
 def _stamp():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -365,7 +403,7 @@ def dump_page(dump_dir, html_text, tag="page"):
 
 def search(keyword, want=10, resolve=False, sleep=1.5, log=print, window=None,
            account=None, dump_dir=None):
-    """resolve 参数在本通道无意义（链接已是永久直链），保留仅为 CLI 兼容。"""
+    """resolve 参数在本通道无意义（结果已给文章直链），保留仅为 CLI 兼容。"""
     opener = build_opener()
     quoted = urllib.parse.quote(keyword, safe="")
     url = SEARCH_TPL % quoted
@@ -401,7 +439,7 @@ def search(keyword, want=10, resolve=False, sleep=1.5, log=print, window=None,
     if account:
         got, acct_out = filter_account(got, account)
         notes.append("按公众号筛选「%s」：命中 %d 条（筛掉 %d）" % (account, len(got), acct_out))
-    got = got[:want]
+    got = limit_results(got, want)
     return got, notes
 
 
@@ -430,7 +468,7 @@ def render(items, fmt="text", keyword="", notes=None):
             it["account"] or "-", it["published"] or "-"))
         lines.append("    链接: %s" % (it.get("resolved") or it["link"] or "-"))
         if it.get("resolve_via"):
-            lines.append("    链接性质: %s（永久直链，可直接交 read/，无需 -r 还原）" % it["resolve_via"])
+            lines.append("    链接性质: %s（当前微信文章直链，可直接交 read/，无需 -r 还原）" % it["resolve_via"])
         if it.get("link_error"):
             lines.append("    链接问题: %s" % it["link_error"])
         if it["summary"]:
@@ -449,7 +487,7 @@ def main():
     ap.add_argument("--pages", type=int, default=None,
                     help="兼容搜狗 CLI 的参数：元宝无翻页，给 N 也只抓一页")
     ap.add_argument("-r", "--resolve", action="store_true",
-                    help="兼容参数（本通道链接已是永久直链，无需还原）")
+                    help="兼容参数（本通道结果已给微信文章直链，无需还原）")
     ap.add_argument("--after", metavar="YYYY-MM-DD", help="只保留该日（含）之后发布")
     ap.add_argument("--before", metavar="YYYY-MM-DD", help="只保留该日（含）之前发布")
     ap.add_argument("--account", metavar="公众号名", help="只保留该公众号发的条目（后置筛）")
@@ -459,6 +497,10 @@ def main():
     ap.add_argument("--fixture", help="解析本地已保存的结果页（离线，不联网）")
     ap.add_argument("--sleep", type=float, default=1.5, help="保留参数（本通道单页，无实际翻页）")
     args = ap.parse_args()
+
+    if args.n <= 0:
+        print("ERR -n 必须为正整数", file=sys.stderr)
+        sys.exit(2)
 
     window = None
     if args.after or args.before:
@@ -482,8 +524,12 @@ def main():
         if not os.path.exists(args.fixture):
             print("ERR fixture 文件不存在: %s" % args.fixture, file=sys.stderr)
             sys.exit(1)
-        with open(args.fixture, encoding="utf-8", errors="replace") as f:
-            items, note = parse_results(f.read())
+        try:
+            with open(args.fixture, encoding="utf-8", errors="replace") as f:
+                items, note = parse_results(f.read())
+        except OSError as e:
+            print("ERR fixture 读取失败: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            sys.exit(1)
         notes = [note] if note else []
         if window:
             items, no_ts, n_out = filter_window(items, window[0], window[1])
@@ -493,7 +539,7 @@ def main():
             n_in = len(items)
             items, n_drop = filter_account(items, account)
             notes.append("按公众号筛选「%s」：命中 %d 条（筛掉 %d）" % (account, len(items), n_drop))
-        items = items[:args.n]
+        items = limit_results(items, args.n)
         notes += pages_note(args.pages)
         print(render(items, args.format, args.keyword or os.path.basename(args.fixture), notes))
         for n in notes:
@@ -510,8 +556,12 @@ def main():
     notes += pages_note(args.pages)
     out = render(items, args.format, args.keyword, notes)
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            f.write(out + "\n")
+        try:
+            with open(args.out, "w", encoding="utf-8") as f:
+                f.write(out + "\n")
+        except OSError as e:
+            print("ERR 结果写入失败: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            sys.exit(1)
         print("已写入 %s（%d 条）" % (args.out, len(items)))
     else:
         print(out)

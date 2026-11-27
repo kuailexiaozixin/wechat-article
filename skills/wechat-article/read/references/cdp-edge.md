@@ -16,7 +16,7 @@
 
 **取不到时不要改脚本**：设环境变量 `WX_EDGE_DEVTOOLS_PORT_FILE` 指向该文件，脚本优先采用它、
 不再看上面任何候选。跨平台与自定义 profile 只靠这个出口，另两条路径只是先替你试一下。
-实现见 `Read/scripts/read_wechat.py` 的 `devtools_port_candidates()` 与 `devtools_port_file()`；
+实现见 `read/scripts/read_wechat.py` 的 `devtools_port_candidates()` 与 `devtools_port_file()`；
 两者都取不到时报错会把已试过的候选路径逐个列出来，不会只说「Edge 没开」。
 
 第一行是端口号，第二行是 WebSocket 路径（`/devtools/browser/<uuid>`）。**两行都要读**，只用端口连不上。
@@ -70,7 +70,7 @@ cdp(ws, "Target.attachToTarget", {"targetId": tid, "flatten": True})  # 返回 s
 # 用 sessionId 调 Runtime.evaluate 取 #js_content 的 innerHTML
 ```
 
-调用顺序：`Target.createTarget(url)` → `Target.activateTarget` → `Target.attachToTarget(flatten:true)` → `Runtime.evaluate` 取 `document.querySelector('#js_content').innerHTML`。
+调用顺序：`Target.createTarget(url)` → `Target.activateTarget` → `Target.attachToTarget(flatten:true)` → `Runtime.evaluate` 取 `document.documentElement.outerHTML`，再由 Read 的质量门与正文解析器判定。创建 target 后，无论读取成功、`attachToTarget` 失败还是 `Runtime.evaluate` 抛异常，都要在 `finally` 中 best-effort 调用 `Target.closeTarget`；WebSocket 随后始终尝试关闭。`Target.closeTarget` 与 `ws.close()` 各自的清理异常都被吞掉，不能覆盖原始异常或已取得的正文。
 
 ## 4. 前置条件与排障
 

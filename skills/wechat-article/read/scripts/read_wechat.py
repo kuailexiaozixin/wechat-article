@@ -1,53 +1,22 @@
 # -*- coding: utf-8 -*-
-"""读取 mp.weixin.qq.com 文章 → Markdown（四层渐进式 + 质量门，脚本化落地）。
-
-用法:
-    python read_wechat.py <文章URL> [-o out.md] [--json] [--min-chars 800]
-                          [--no-cdp] [--layer 1|2|3|4] [--timeout 25] [--yuanbao]
-    python read_wechat.py <URL> --fixture saved.html   # 离线解析，不联网（回归测试）
-
-四层渐进（逐层降级，以「非空正文」为唯一成功判据）:
-    1 Mobile UA 直连        2 Desktop UA + Cookie Session
-    3 完整浏览器 Headers    4 CDP 本机 Edge（验证墙场景，连接细节见 read/references/cdp-edge.md）
-
-四层之外还可选「元宝换源兜底」(--yuanbao，默认关)：四层全失败但页面给过标题时，
-拿标题去元宝搜索（so.qq.com 公众号频道）换一批永久直链，逐个重试取正文。
-它只在顶层调用触发（递归传 yuanbao_fallback=False，不回环），换源链接一律过
-mp.weixin.qq.com 主机白名单——那批 URL 来自外部结果页，属不可信输入。
-单次最多试 3 个候选，每候选仍受原有四层/每层重试上限约束，不额外撞墙。
-
-质量门（判成功的硬条件，缺任一项即判该层失败继续降级）:
-    - 正文节点存在（#js_content / .rich_media_content）
-    - 未命中验证墙标记（wappoc_appmsgcaptcha、"环境异常"、"完成验证后即可继续访问"）
-    - 正文长度 ≥ --min-chars（默认 800）
-    短文豁免：长度不足但同时拿到「标题 + 发布时间 + 正文节点」时判通过，
-    打 NOTE 说明按短文放行——公众号确有短文的真实存在，一刀切会误杀。
-
-重试纪律（上限由代码里的 LAYER_TRIES / HTTP_MAX_PER_URL 给出，不是口头约定）：
-    第 1–3 层每层最多 2 次网络请求（1 次正常 + 1 次连接类异常补发），内容不合格不在同层重试、
-    直接换层，三层合计最多 6 次；第 4 层是浏览器导航，不在这 6 次之内。
-    四层走完仍失败就输出诊断并停止，不循环撞墙（实测反复请求会加深风控）。
-
-输出：Markdown + YAML frontmatter（source_url / title / author / account /
-published / cover / digest / layer / chars）。依赖优先级：
-bs4+lxml（正文结构化）→ 标准库 HTMLParser（退化取文本，标注 degraded）；
-requests 缺失自动用 urllib；第 4 层需要 websocket-client（缺失则明确报不可用，不静默跳过）。
-"""
+"""读取微信公众号文章并输出 Markdown；同一 URL 前三层合计 6 次 HTTP，详见 read/SKILL.md。"""
 import argparse
 import html as html_mod
+from html.parser import HTMLParser
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 MIN_FULLTEXT_CHARS = 800          # 正文长度参考阈值（经验值，可 --min-chars 覆盖）；短文豁免见 __doc__
 LAYER_TRIES = 2                   # 单层最多请求次数：1 次正常 + 1 次连接类异常补发
 HTTP_MAX_PER_URL = 3 * LAYER_TRIES   # 第 1–3 层对同一个 URL 的请求上限；第 4 层走浏览器导航，不计入
+HTTP_MAX_BYTES = 4 * 1024 * 1024      # 单次 HTTP 响应最多读取 4 MiB，超限即判失败
 CAPTCHA_MARKERS = ("wappoc_appmsgcaptcha", "环境异常", "完成验证后即可继续访问", "验证码拦截")
-CONTENT_RX = re.compile(r'id="js_content"', re.I)
 
 MOBILE_UA = ("Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
@@ -67,14 +36,23 @@ def safe_article_url(raw):
         return ""
     try:
         parts = urllib.parse.urlsplit(u)
-    except ValueError:               # 主机位置出现不配对的 [ 时 urlsplit 会抛
+        host, port = parts.hostname, parts.port
+        user, password = parts.username, parts.password
+    except ValueError:
         return ""
     if (parts.scheme not in ("http", "https")
-            or parts.hostname not in FALLBACK_MP_HOSTS
-            or parts.port is not None or parts.username is not None
-            or parts.password is not None):
+            or host not in FALLBACK_MP_HOSTS
+            or port is not None or user is not None or password is not None):
         return ""
     return u
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not safe_article_url(newurl):
+            raise urllib.error.HTTPError(
+                req.full_url, code, "重定向目标不在微信文章白名单", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _decode(raw, content_type=""):
@@ -96,33 +74,42 @@ def http_get(url, ua, extra=None, referer=None, timeout=25, tries=LAYER_TRIES, c
     if referer:
         headers["Referer"] = referer
     headers.update(extra or {})
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(cookie_jar)) if cookie_jar is not None \
-        else urllib.request.build_opener()
+    handlers = [_SafeRedirectHandler()]
+    if cookie_jar is not None:
+        handlers.append(urllib.request.HTTPCookieProcessor(cookie_jar))
+    opener = urllib.request.build_opener(*handlers)
     err = None
-    for _ in range(tries):
+    for attempt in range(tries):
         try:
             req = urllib.request.Request(url, headers=headers)
             with opener.open(req, timeout=timeout) as r:
-                return {"html": _decode(r.read(), r.headers.get("Content-Type", "")),
+                raw = r.read(HTTP_MAX_BYTES + 1)
+                if len(raw) > HTTP_MAX_BYTES:
+                    return {"error": "响应正文超过 %d MiB 上限（已截断，不重试）"
+                            % (HTTP_MAX_BYTES // (1024 * 1024)),
+                            "final_url": r.geturl(), "layer_ua": ua[:24]}
+                return {"html": _decode(raw, r.headers.get("Content-Type", "")),
                         "final_url": r.geturl(), "layer_ua": ua[:24]}
-        except Exception as e:  # URLError / HTTPError / timeout
+        except urllib.error.HTTPError as e:
+            return {"error": "%s: %s" % (type(e).__name__, e), "http_status": e.code}
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             err = e
-            time.sleep(1.5)
+            if attempt + 1 < tries:
+                time.sleep(1.5)
     return {"error": "%s: %s" % (type(err).__name__, err)}
 
 
-def layer1(url):
-    return http_get(url, MOBILE_UA)
+def layer1(url, timeout=25):
+    return http_get(url, MOBILE_UA, timeout=timeout)
 
 
-def layer2(url):
+def layer2(url, timeout=25):
     import http.cookiejar
     jar = http.cookiejar.CookieJar()
-    return http_get(url, DESKTOP_UA, cookie_jar=jar)      # Session 语义：cookie 随请求带
+    return http_get(url, DESKTOP_UA, cookie_jar=jar, timeout=timeout)      # Session 语义：cookie 随请求带
 
 
-def layer3(url):
+def layer3(url, timeout=25):
     return http_get(url, DESKTOP_UA, extra={
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
                   "image/webp,*/*;q=0.8",
@@ -131,7 +118,7 @@ def layer3(url):
         "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate",
         "Sec-Fetch-Site": "none", "Sec-Fetch-User": "?1",
         "Referer": "https://mp.weixin.qq.com/",
-    })
+    }, timeout=timeout)
 
 
 # ---------------- 第 4 层：CDP（按 read/references/cdp-edge.md 固化的连接序列） ----------------
@@ -184,6 +171,7 @@ def cdp_get_html(url, timeout=40):
     except ImportError:
         raise RuntimeError("第 4 层需要 websocket-client（pip install websocket-client）")
     ws = websocket.create_connection(devtools_ws_url(), suppress_origin=True, timeout=timeout)
+    tid = None
     try:
         state = {"id": 0}
 
@@ -216,15 +204,23 @@ def cdp_get_html(url, timeout=40):
         ready = ""
         while time.time() < deadline:
             ready = evaluate("document.readyState") or ""
-            if ready == "complete" and CONTENT_RX.search(evaluate(
+            if ready == "complete" and _content_node_html(evaluate(
                     "document.documentElement.outerHTML") or ""):
                 break
             time.sleep(1.0)
         html = evaluate("document.documentElement.outerHTML") or ""
-        cdp("Target.closeTarget", {"targetId": tid})
         return {"html": html, "final_url": url, "ready_state": ready}
     finally:
-        ws.close()
+        try:
+            if tid:
+                cdp("Target.closeTarget", {"targetId": tid})
+        except Exception:
+            pass  # 清理失败不能覆盖原始异常或已取到的正文。
+        finally:
+            try:
+                ws.close()
+            except Exception:
+                pass  # 清理失败不能覆盖原始异常或已取到的正文。
 
 
 # ---------------- 解析与质量门 ----------------
@@ -234,9 +230,9 @@ def _meta(html, prop, fallback_rx):
     if not m:
         m = re.search(r'<meta[^>]+content="([^"]*)"[^>]+property="%s"' % re.escape(prop), html)
     if m:
-        return m.group(1).strip()
+        return html_mod.unescape(m.group(1)).strip()
     m = re.search(fallback_rx, html, re.S) if fallback_rx else None
-    return re.sub(r"<[^>]+>", "", m.group(1)).strip() if m else ""
+    return html_mod.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else ""
 
 
 def parse_meta(html, url):
@@ -252,8 +248,54 @@ def parse_meta(html, url):
     }
 
 
+class _ContentNodeParser(HTMLParser):
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.html = html
+        self.line_offsets = [0] + [m.end() for m in re.finditer("\n", html)]
+        self.depth = 0
+        self.start = None
+        self.end = None
+
+    def _offset(self):
+        line, col = self.getpos()
+        return self.line_offsets[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        if self.start is not None:
+            if tag == "div":
+                self.depth += 1
+            return
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        if tag == "div" and (values.get("id") == "js_content" or
+                             "rich_media_content" in classes):
+            self.start = self._offset()
+            self.depth = 1
+
+    def handle_endtag(self, tag):
+        if self.start is None or tag != "div":
+            return
+        self.depth -= 1
+        if self.depth == 0:
+            close = self.html.find(">", self._offset())
+            self.end = close + 1 if close >= 0 else None
+
+
+def _content_node_html(html):
+    parser = _ContentNodeParser(html)
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        return ""
+    if parser.start is None or parser.end is None:
+        return ""
+    return html[parser.start:parser.end]
+
+
 def extract_content(html):
-    """返回 (content_html, mode)。bs4(html.parser) 优先；缺 bs4 时退化到标准库正则截取。"""
+    """返回 (content_html, mode)。bs4(html.parser) 优先；缺 bs4 时用标准库定位节点。"""
     try:
         from bs4 import BeautifulSoup
     except ImportError:
@@ -264,12 +306,8 @@ def extract_content(html):
         if node is None:
             return "", "bs4-no-node"
         return str(node), "bs4"
-    m = re.search(r'id="js_content"', html)
-    if not m:
-        return "", "no-node"
-    tail = html[m.start():]
-    cut = re.search(r'<div[^>]+class="(?:rich_media_tool|pay_tip|qr_code_pc)', tail)
-    return (tail[:cut.start()] if cut else tail[:200000]), "regex-degraded"
+    node = _content_node_html(html)
+    return (node, "regex-degraded") if node else ("", "no-node")
 
 
 def clean_img_src(src):
@@ -290,7 +328,7 @@ def html_to_md(content_html):
     except ImportError:
         text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", content_html, flags=re.S | re.I)
         text = re.sub(r"<[^>]+>", "\n", text)
-        return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+        return html_mod.unescape(re.sub(r"\n{3,}", "\n\n", text).strip()) + "\n"
     soup = BeautifulSoup(content_html, "html.parser")
 
     def conv(el):
@@ -358,10 +396,11 @@ def judge(meta, content_html, mode, min_chars):
     if not content_html:
         return False, "正文节点缺失（可能命中验证墙或页面结构变更）", 0
     blob = content_html
-    hits = [k for k in CAPTCHA_MARKERS if k in blob]
+    decoded_blob = html_mod.unescape(blob)
+    hits = [k for k in CAPTCHA_MARKERS if k in blob or k in decoded_blob]
     if hits:
         return False, "命中验证墙标记：" + "、".join(hits), 0
-    text = re.sub(r"<[^>]+>", "", blob)
+    text = html_mod.unescape(re.sub(r"<[^>]+>", "", blob))
     chars = len(re.sub(r"\s", "", text))
     if chars < min_chars:
         if meta["title"] and meta["published"]:
@@ -374,33 +413,37 @@ def judge(meta, content_html, mode, min_chars):
 def frontmatter(meta, layer, chars, note):
     lines = ["---"]
     for k in ("source_url", "title", "author", "account", "published", "cover", "digest"):
-        v = (meta.get(k) or "").replace('"', "'")
-        lines.append('%s: "%s"' % (k, v))
-    lines.append('extract_layer: "%s"' % layer)
+        lines.append("%s: %s" % (k, json.dumps(meta.get(k) or "", ensure_ascii=False)))
+    lines.append('extract_layer: %s' % json.dumps(layer, ensure_ascii=False))
     lines.append('content_chars: %d' % chars)
     if note:
-        lines.append('note: "%s"' % note.replace('"', "'"))
-    lines.append('fetched_at: "%s"' % time.strftime("%Y-%m-%d %H:%M:%S"))
+        lines.append('note: %s' % json.dumps(note, ensure_ascii=False))
+    lines.append('fetched_at: %s' % json.dumps(time.strftime("%Y-%m-%d %H:%M:%S")))
     lines.append("---\n")
     return "\n".join(lines)
 
 
 def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=25,
          yuanbao_fallback=False):
+    url = safe_article_url(url)
+    if not url:
+        return {"ok": False, "layer": None, "attempts": [], "markdown": "",
+                "note": "文章 URL 不在白名单",
+                "diag": ["[url] 已拒绝：URL 不在白名单，只允许 http(s)://mp.weixin.qq.com 文章链接，未发起请求"]}
     attempts, diag, last_meta = [], [], {}
     layers = [("1-mobile-ua", layer1), ("2-desktop-session", layer2),
               ("3-full-headers", layer3)]
     for i, (name, fn) in enumerate(layers, 1):
         if i > max_layer:
             break
-        resp = fn(url)
+        resp = fn(url, timeout=timeout)
         if "error" in resp:
             attempts.append("%s: 网络失败 %s" % (name, resp["error"]))
             diag.append("[%s] 网络失败：%s" % (name, resp["error"]))
             continue
         attempts.append("%s: %d 字符页" % (name, len(resp["html"])))
         meta = parse_meta(resp["html"], url)
-        last_meta = meta
+        last_meta.update({k: v for k, v in meta.items() if v})
         content_html, mode = extract_content(resp["html"])
         ok, reason, chars = judge(meta, content_html, mode, min_chars)
         if ok:
@@ -421,7 +464,7 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
             attempts.append("4-cdp: %d 字符页 (readyState=%s)" % (len(resp["html"]),
                                                                   resp.get("ready_state")))
             meta = parse_meta(resp["html"], url)
-            last_meta = meta
+            last_meta.update({k: v for k, v in meta.items() if v})
             content_html, mode = extract_content(resp["html"])
             ok, reason, chars = judge(meta, content_html, mode, min_chars)
             if ok:
@@ -431,7 +474,7 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
             diag.append("[4-cdp] 未过质量门：%s" % reason)
     fail = {"ok": False, "layer": None, "attempts": attempts, "diag": diag,
             "markdown": "", "note": "四层均未取到合格正文"}
-    # —— 元宝换源兜底：四层全失败且拿到标题时，去元宝搜同款拿永久直链再试一遍 ——
+    # —— 元宝换源兜底：四层全失败且拿到标题时，去元宝搜同款文章链接再试一遍 ——
     # 仅顶层调用触发（递归调用传 yuanbao_fallback=False，避免回环）；默认关闭。
     if yuanbao_fallback and last_meta.get("title"):
         # 标题取自页面 og:title，可能带 &amp; 这类实体，搜索前还原成正常文字。
@@ -505,8 +548,12 @@ def main():
     if args.fixture:
         if args.yuanbao:
             print("NOTE --fixture 是离线解析，不联网，--yuanbao 已忽略", file=sys.stderr)
-        with open(args.fixture, encoding="utf-8", errors="replace") as f:
-            r = read_from_html(f.read(), args.url, args.min_chars)
+        try:
+            with open(args.fixture, encoding="utf-8", errors="replace") as f:
+                r = read_from_html(f.read(), args.url, args.min_chars)
+        except OSError as e:
+            print("ERR fixture 读取失败: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            sys.exit(1)
     else:
         r = read(args.url, args.min_chars, not args.no_cdp, args.layer, args.timeout,
                  yuanbao_fallback=args.yuanbao)
@@ -520,8 +567,12 @@ def main():
         out["markdown"] = doc
         print(json.dumps(out, ensure_ascii=False, indent=2))
     elif args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            f.write(doc if r["ok"] else "读取失败\n" + "\n".join(r["diag"]) + "\n")
+        try:
+            with open(args.out, "w", encoding="utf-8") as f:
+                f.write(doc if r["ok"] else "读取失败\n" + "\n".join(r["diag"]) + "\n")
+        except OSError as e:
+            print("ERR 结果写入失败: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            sys.exit(1)
         print("%s → %s" % ("OK" if r["ok"] else "FAIL", args.out))
     else:
         if r["ok"]:

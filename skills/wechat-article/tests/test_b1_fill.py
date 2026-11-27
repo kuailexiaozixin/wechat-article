@@ -14,7 +14,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-B1 = os.path.join(ROOT, "Write", "references", "b1-images", "scripts")
+B1 = os.path.join(ROOT, "write", "references", "b1-images", "scripts")
 FILL = os.path.join(B1, "fill_placeholders.py")
 CHECK = os.path.join(B1, "check_urls.py")
 UPLOAD = os.path.join(B1, "upload_imgs.py")

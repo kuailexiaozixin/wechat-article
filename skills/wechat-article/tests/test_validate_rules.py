@@ -10,7 +10,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, os.pardir, "Write", "references", "b3-acceptance",
+SCRIPT = os.path.join(HERE, os.pardir, "write", "references", "b3-acceptance",
                      "scripts", "validate_wx_html.py")
 
 # 规则正则原文 → 只命中该规则的 HTML 片段
