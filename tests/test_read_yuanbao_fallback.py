@@ -66,6 +66,7 @@ class Harness(object):
     def __init__(self, R, items, notes=None, raise_search=None, pages=None):
         self.R = R
         self.calls = []          # HTTP 三层收到的 URL
+        self.timeouts = []       # HTTP 三层收到的 timeout
         self.cdp_calls = []      # 第 4 层收到的 URL
         self.queries = []        # 假元宝收到的 (关键词, want)
         self.items = items
@@ -73,8 +74,9 @@ class Harness(object):
         self.raise_search = raise_search
         self.pages = pages or {}
 
-        def fake_layer(url):
+        def fake_layer(url, timeout=25):
             self.calls.append(url)
+            self.timeouts.append(timeout)
             return {"html": self.pages.get(url, _wall_html()),
                     "final_url": url, "layer_ua": "fake"}
 
@@ -128,7 +130,7 @@ def run():
 
     # ---------- 一、安全门单元断言 ----------
     print("\n[一] 换源链接主机白名单")
-    ck("放行 mp.weixin 永久直链", R.safe_article_url(GOOD) == GOOD)
+    ck("放行 mp.weixin 文章直链", R.safe_article_url(GOOD) == GOOD)
     ck("拒绝空链接", R.safe_article_url("") == "")
     ck("拒绝外域链接", R.safe_article_url("https://evil.example/x") == "")
     ck("拒绝子串伪装 mp.weixin.qq.com.evil.example",
@@ -140,6 +142,9 @@ def run():
     ck("拒绝非法 IPv6 主机（urlsplit 会抛）",
        R.safe_article_url("https://[mp.weixin.qq.com/s?x=1") == "")
     ck("拒绝非 http(s) 协议", R.safe_article_url("javascript:alert(1)") == "")
+    ck("页面元信息在解析阶段解码 HTML 实体",
+       R.parse_meta(_wall_html(), ORIG)["title"] == WANT_TITLE,
+       repr(R.parse_meta(_wall_html(), ORIG)["title"]))
 
     # ---------- 二、默认关闭，绝不触发 ----------
     print("\n[二] 默认关闭")
@@ -161,6 +166,9 @@ def run():
         r = R.read(ORIG, yuanbao_fallback=True, **kw)
         ck("结果 ok=True", r["ok"] is True, repr(r["diag"]))
         ck("元宝被查询 1 次", len(h.queries) == 1, repr(h.queries))
+        ck("HTTP 三层与换源重读均收到 timeout=5",
+           len(h.timeouts) >= 4 and all(t == 5 for t in h.timeouts),
+           repr(h.timeouts))
         ck("标题实体已还原成正常文字", h.queries[0][0] == WANT_TITLE, repr(h.queries))
         ck("只取 3 个候选", h.queries[0][1] == R.FALLBACK_CANDIDATES, repr(h.queries))
         ck("正文来自换源后的链接", r.get("meta", {}).get("source_url") == GOOD,
@@ -178,8 +186,49 @@ def run():
            any("元宝：解析到" in d for d in r["diag"]), repr(r["diag"]))
         ck("换源链接确实被请求过", GOOD in h.calls, repr(h.calls))
 
-    # ---------- 四、候选全失败：只搜一次，不回环 ----------
-    print("\n[四] 候选全失败 → 不回环")
+    # ---------- 四、后续空壳不得抹掉先前拿到的标题 ----------
+    print("\n[四] 后续空壳不覆盖有效元信息")
+    with Harness(R, items) as h:
+        seen = []
+
+        def title_then_empty(target, timeout=25):
+            seen.append(target)
+            if target != ORIG:
+                page = _good_html()
+            elif seen.count(ORIG) == 1:
+                page = _wall_html()
+            else:
+                page = "<html><head></head><body></body></html>"
+            return {"html": page, "final_url": target, "layer_ua": "fake"}
+
+        R.layer1 = R.layer2 = R.layer3 = title_then_empty
+        r = R.read(ORIG, yuanbao_fallback=True, **kw)
+        ck("后续空壳未抹掉标题，换源仍触发", len(h.queries) == 1, repr(h.queries))
+        ck("保留标题后仍能命中候选正文", r["ok"] is True, repr(r["diag"]))
+
+    with Harness(R, items, pages={GOOD: _good_html()}) as h:
+        seen = []
+
+        def title_then_empty(target, timeout=25):
+            seen.append(target)
+            if target != ORIG:
+                page = _good_html()
+            elif seen.count(ORIG) == 1:
+                page = _wall_html()
+            else:
+                page = "<html><head></head><body></body></html>"
+            return {"html": page, "final_url": target, "layer_ua": "fake"}
+
+        R.layer1 = R.layer2 = R.layer3 = title_then_empty
+        R.cdp_get_html = lambda target, timeout=40: {
+            "html": "<html><head></head><body></body></html>",
+            "final_url": target, "ready_state": "complete"}
+        r = R.read(ORIG, yuanbao_fallback=True, **kw)
+        ck("CDP 空壳未抹掉标题，换源仍触发", len(h.queries) == 1, repr(h.queries))
+        ck("CDP 空壳后仍能命中候选正文", r["ok"] is True, repr(r["diag"]))
+
+    # ---------- 五、候选全失败：只搜一次，不回环 ----------
+    print("\n[五] 候选全失败 → 不回环")
     bad_items = [{"resolved": "https://mp.weixin.qq.com/s?__biz=BAD%d" % i,
                   "link": "", "title": "同款%d" % i} for i in range(1, 6)]
     with Harness(R, bad_items) as h:
@@ -195,7 +244,7 @@ def run():
            sum(1 for d in r["diag"] if "[4-cdp] 不可用" in d) >= 1)
 
     # ---------- 五、空结果 / 搜索异常 → 干净回退 ----------
-    print("\n[五] 换源不可用 → 干净回退")
+    print("\n[六] 换源不可用 → 干净回退")
     with Harness(R, []) as h:
         r = R.read(ORIG, yuanbao_fallback=True, **kw)
         ck("空结果时 ok=False", r["ok"] is False)
@@ -210,7 +259,7 @@ def run():
            repr(r["diag"]))
 
     # ---------- 六、结果页注入的恶意链接一律不发请求 ----------
-    print("\n[六] 不可信链接安全门")
+    print("\n[七] 不可信链接安全门")
     evil = [
         {"resolved": "https://mp.weixin.qq.com.evil.example/s?x=1", "link": ""},
         {"resolved": "", "link": "https://evil.example/x"},
@@ -227,7 +276,7 @@ def run():
            all(u == ORIG for u in h.cdp_calls), repr(h.cdp_calls))
 
     # ---------- 七、CLI 接线与文档一致性 ----------
-    print("\n[七] CLI 接线")
+    print("\n[八] CLI 接线")
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     p = subprocess.run([sys.executable, READ_SRC, "--help"],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -245,6 +294,23 @@ def run():
        "已忽略" in err2, repr(err2[:300]))
     ck("--fixture 路径不触发真实网络请求",
        "ATTEMPT fixture" in err2 or "fixture" in err2, repr(err2[:300]))
+
+    p3 = subprocess.run([sys.executable, READ_SRC, ORIG, "--fixture", HERE],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env=env, timeout=30)
+    err3 = p3.stderr.decode("utf-8", "replace")
+    ck("fixture 指向目录时受控退 1", p3.returncode == 1, str(p3.returncode))
+    ck("fixture 读取失败不打印 traceback",
+       "fixture 读取失败" in err3 and "Traceback" not in err3, repr(err3[:300]))
+
+    p4 = subprocess.run([sys.executable, READ_SRC, ORIG, "--fixture", ARTICLE_FIXTURE,
+                         "-o", HERE],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        env=env, timeout=30)
+    err4 = p4.stderr.decode("utf-8", "replace")
+    ck("输出路径不可写时受控退 1", p4.returncode == 1, str(p4.returncode))
+    ck("输出写入失败不打印 traceback",
+       "结果写入失败" in err4 and "Traceback" not in err4, repr(err4[:300]))
 
     src = _read(READ_SRC)
     ck("read() 定义了 yuanbao_fallback 形参",

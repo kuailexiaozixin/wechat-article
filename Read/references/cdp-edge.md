@@ -70,7 +70,7 @@ cdp(ws, "Target.attachToTarget", {"targetId": tid, "flatten": True})  # 返回 s
 # 用 sessionId 调 Runtime.evaluate 取 #js_content 的 innerHTML
 ```
 
-调用顺序：`Target.createTarget(url)` → `Target.activateTarget` → `Target.attachToTarget(flatten:true)` → `Runtime.evaluate` 取 `document.querySelector('#js_content').innerHTML`。
+调用顺序：`Target.createTarget(url)` → `Target.activateTarget` → `Target.attachToTarget(flatten:true)` → `Runtime.evaluate` 取 `document.documentElement.outerHTML`，再由 Read 的质量门与正文解析器判定。创建 target 后，无论读取成功、`attachToTarget` 失败还是 `Runtime.evaluate` 抛异常，都要在 `finally` 中 best-effort 调用 `Target.closeTarget`；WebSocket 随后始终尝试关闭。`Target.closeTarget` 与 `ws.close()` 各自的清理异常都被吞掉，不能覆盖原始异常或已取得的正文。
 
 ## 4. 前置条件与排障
 

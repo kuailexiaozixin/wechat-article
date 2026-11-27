@@ -66,13 +66,13 @@ def run():
     ck("解析到接近单页上限(>=8)", len(items) >= 8, "实际 %d" % len(items))
 
     with_link = [it for it in items if it.get("resolved")]
-    ck("多数条目含永久 mp.weixin 直链", len(with_link) >= 8,
+    ck("多数条目含 mp.weixin 文章直链", len(with_link) >= 8,
        "含直链 %d / 共 %d" % (len(with_link), len(items)))
 
     for it in with_link[:3]:
         ck("直链主机为 mp.weixin.qq.com", "mp.weixin.qq.com" in it["resolved"],
            it.get("resolved"))
-        ck("直链含 __biz（永久文章标识）", "__biz=" in it["resolved"], it.get("resolved"))
+        ck("直链含 __biz（当前结果页文章标识）", "__biz=" in it["resolved"], it.get("resolved"))
         ck("标题非空", bool(it["title"]), repr(it.get("title")))
         ck("resolve_via 标记为 yuanbao-permanent",
            it["resolve_via"] == "yuanbao-permanent", it.get("resolve_via"))
@@ -102,6 +102,11 @@ def run():
        yb.safe_mp_link("http://mp.weixin.qq.com/s?__biz=1") != "")
     ck("safe_mp_link 拒绝带端口的 mp.weixin",
        yb.safe_mp_link("https://mp.weixin.qq.com:8080/s?x=1") == "")
+    try:
+        bad_port = yb.safe_mp_link("https://mp.weixin.qq.com:bad/s?x=1")
+    except Exception as exc:
+        bad_port = "RAISED %s: %s" % (type(exc).__name__, exc)
+    ck("safe_mp_link 安全拒绝非法端口", bad_port == "", repr(bad_port))
     ck("safe_mp_link 拒绝带用户名的 mp.weixin",
        yb.safe_mp_link("https://user@mp.weixin.qq.com/s?x=1") == "")
     ck("safe_mp_link 拒绝带密码的 mp.weixin",
@@ -114,6 +119,25 @@ def run():
     ck("pages_note(3) 明确写出被忽略", len(pnote) == 1 and "已忽略" in pnote[0],
        repr(pnote))
     ck("pages_note(3) 说明无翻页", len(pnote) == 1 and "无翻页" in pnote[0], repr(pnote))
+
+    mixed_page = (
+        '<div class="js-results">'
+        '<a data-x="linkid&quot;:&quot;source&quot;"><span>甲</span><span>1天前</span></a>'
+        '<a href="https://evil.example/x" data-x="linkid&quot;:&quot;title&quot;">无效外链</a>'
+        '<a data-x="linkid&quot;:&quot;source&quot;"><span>乙</span><span>2天前</span></a>'
+        '<a href="https://mp.weixin.qq.com/s?k=2" '
+        'data-x="linkid&quot;:&quot;title&quot;">有效文章</a></div>')
+    orig_fetch = yb.fetch
+    yb.fetch = lambda opener, url, referer=None, tries=2: {
+        "html": mixed_page, "final_url": url}
+    try:
+        mixed, mixed_notes = yb.search("测试", want=1, log=lambda *a: None)
+    finally:
+        yb.fetch = orig_fetch
+    ck("-n 名额不被无效外链占用", len(mixed) == 1 and mixed[0]["title"] == "有效文章",
+       "实得 %r" % (mixed,))
+    ck("无效外链仍出现在解析备注中", any("1 条" in n and "有效" in n for n in mixed_notes),
+       "notes=%r" % (mixed_notes,))
 
     # ---------- 三、文档示例里的长参数必须在脚本里真实定义 ----------
     src = _read(YB_SRC)
