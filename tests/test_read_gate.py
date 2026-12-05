@@ -358,6 +358,16 @@ def run():
                                      "bs4", R.MIN_FULLTEXT_CHARS)
     if not text_ok or text_chars != 900:
         fails.append("实体编码正文未被正确计数：ok=%r chars=%r" % (text_ok, text_chars))
+    # 9b) script/style/注释不算正文：验证墙把大段脚本塞进 js_content 时，
+    # 字数不得虚高（否则质量门误判、frontmatter content_chars 失真）。
+    body_text = "真" * 60
+    noisy = '<div id="js_content">%s<script>%s</script><style>%s</style><!--%s--></div>' % (
+        body_text, "var x=1;" * 5000, "a{color:red}" * 5000, "注" * 5000)
+    noisy_ok, _, noisy_chars = R.judge({"title": "t", "published": "p"}, noisy,
+                                       "bs4", R.MIN_FULLTEXT_CHARS)
+    if not noisy_ok or noisy_chars != 60:
+        fails.append("script/style/注释虚增字数：ok=%r chars=%r（应为60）" % (
+            noisy_ok, noisy_chars))
     encoded_marker = "".join("&#%d;" % ord(ch) for ch in "环境异常")
     marker_html = '<div id="js_content">%s%s</div>' % (encoded_marker, LONG)
     marker_ok, marker_reason, _ = R.judge(

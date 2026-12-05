@@ -18,6 +18,14 @@ HTTP_MAX_PER_URL = 3 * LAYER_TRIES   # 第 1–3 层对同一个 URL 的请求�
 HTTP_MAX_BYTES = 4 * 1024 * 1024      # 单次 HTTP 响应最多读取 4 MiB，超限即判失败
 CAPTCHA_MARKERS = ("wappoc_appmsgcaptcha", "环境异常", "完成验证后即可继续访问", "验证码拦截")
 
+# UA 大版本数字刻意保留 120/124 不追稳定版（2026-12-05 调研定案）：
+# 本脚本只发 User-Agent + Accept + Accept-Language 三头，不发 sec-ch-ua，
+# 无「版本—头」配对对象；微信侧取证（ImChong PR #2699 2026-10-12 实测、
+# skills_collection wechat-article-fetcher 2025-11-11）只认 MicroMessenger/
+# 移动 UA 形态，未见「UA 大版本数字」作为拦截成败变量的证据。
+# 峰窗外置浏览器 Edg/137 曾被搜狗挑战（wx-search 2026-09-12）——非本域名，
+# 不在此放大。届时若实测被拦，按亲测形态换：优先 MicroMessenger UA，
+# 次选纯 Chrome UA；换前先低频实测留证，不凭版本号臆测。
 MOBILE_UA = ("Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
 DESKTOP_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -400,7 +408,12 @@ def judge(meta, content_html, mode, min_chars):
     hits = [k for k in CAPTCHA_MARKERS if k in blob or k in decoded_blob]
     if hits:
         return False, "命中验证墙标记：" + "、".join(hits), 0
-    text = html_mod.unescape(re.sub(r"<[^>]+>", "", blob))
+    # 字数口径：与 html_to_md 一致，先剥离 script/style/注释再去标签，
+    # 否则验证墙页把大段脚本塞进 js_content 会让字数虚高（百万级），
+    # 质量门误判为合格正文，frontmatter 的 content_chars 也失去意义。
+    stripped = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", blob, flags=re.S | re.I)
+    stripped = re.sub(r"<!--.*?-->", "", stripped, flags=re.S)
+    text = html_mod.unescape(re.sub(r"<[^>]+>", "", stripped))
     chars = len(re.sub(r"\s", "", text))
     if chars < min_chars:
         if meta["title"] and meta["published"]:
