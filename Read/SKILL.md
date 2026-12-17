@@ -42,8 +42,11 @@ python Read/scripts/read_wechat.py "<链接>" --layer 2                     # �
 python Read/scripts/read_wechat.py "<链接>" --min-chars 1200              # 收紧正文长度阈值
 python Read/scripts/read_wechat.py "<链接>" --timeout 10                   # HTTP 三层与 CDP 共用超时秒数
 python Read/scripts/read_wechat.py "<链接>" --yuanbao                     # 四层失败时用标题去元宝换源兜底（见第零节）
-python Read/scripts/read_wechat.py x --fixture saved.html                 # 离线解析本地存下的页面
+python Read/scripts/read_wechat.py "<链接>" --save-html page.html         # 取页失败时把最后一次 HTML 落盘（超大页降级）
+python Read/scripts/read_wechat.py x --fixture saved.html                 # 离线解析本地存下的页面（不受体积上限影响）
 ```
+
+**超大页降级**：公众号文章页内联脚本/预加载数据常达数 MiB，脚本单次 HTTP 上限为 `HTTP_MAX_BYTES`（当前防御性值 32 MiB，随版本以源码常量为准），绝大多数文章可被直接读入；万一超限或取页未过门，失败诊断会提示用 `--save-html` 落盘、再用 `--fixture` 离线解析——离线路径只做解析+质量门、不受 HTTP 体积上限影响，能把超大页救回来。存盘 HTML 属不可信输入，`--fixture` 同样过正文节点/验证墙/字数三道门。
 
 输出：YAML frontmatter（`source_url`/`title`/`author`/`account`/`published`/`cover`/`digest`/`extract_layer`/`content_chars`/`note`/`fetched_at`）+ 正文 Markdown。字符串字段按 JSON 双引号字符串编码，引号、反斜杠和换行可无损还原，不破坏 YAML 结构。
 退出码：0 = 过质量门；1 = 读取失败或 fixture/输出文件读写失败，stderr 打印各层尝试与判定原因；文件错误不打印 traceback。
@@ -61,7 +64,7 @@ python Read/scripts/read_wechat.py x --fixture saved.html                 # 离�
 
 第 4 层的连接序列固化在 `Read/references/cdp-edge.md`（自包含，含代码与已验证的坑）：读 Edge 的 `DevToolsActivePort`（两行：端口 + WebSocket 路径，UUID 每次重启都变，不能写死；默认路径按平台给候选，取不到时用环境变量 `WX_EDGE_DEVTOOLS_PORT_FILE` 直接指向该文件，不改脚本）→ 连 `ws://127.0.0.1:<port><path>`（禁止带 Origin）→ `Target.createTarget` → `Target.activateTarget` → `Target.attachToTarget(flatten:true)` → 带 `sessionId` 的 `Runtime.evaluate` 取 `document.documentElement.outerHTML` → `finally` 中关闭已创建的 target 与 WebSocket。**关键坑**：CDP 会在响应流里夹带页面事件消息，必须循环读到 `id` 匹配才算收到应答，单次 `recv()` 会读到别的消息导致 `attachToTarget` 看似失败。清理失败不能覆盖原始异常或已取得的正文。
 
-重试纪律（上限在 `read_wechat.py` 的 `LAYER_TRIES` 与 `HTTP_MAX_PER_URL` 里，改这两个常量判据会报红）：第 1–3 层每层最多 2 次网络请求（1 次正常 + 1 次连接类异常补发），HTTP 403/404/5xx 等 `HTTPError` 立即停止，不补发；内容不合格、响应超过 4 MiB 也不在同层重试，直接换层。三层合计最多 **6 次**；第 4 层是浏览器导航，不在这 6 次之内。四层走完仍失败就停手输出诊断。`--timeout` 同时传给三层 HTTP 请求与 CDP WebSocket 连接。
+重试纪律（上限在 `read_wechat.py` 的 `LAYER_TRIES` 与 `HTTP_MAX_PER_URL` 里，改这两个常量判据会报红）：第 1–3 层每层最多 2 次网络请求（1 次正常 + 1 次连接类异常补发），HTTP 403/404/5xx 等 `HTTPError` 立即停止，不补发；内容不合格、响应超过 `HTTP_MAX_BYTES`（防御性上限）也不在同层重试，直接换层；超限页会先用页头解析元信息（供 --yuanbao 兜底判定），并可在 --save-html 时存盘。三层合计最多 **6 次**；第 4 层是浏览器导航，不在这 6 次之内。四层走完仍失败就停手输出诊断。`--timeout` 同时传给三层 HTTP 请求与 CDP WebSocket 连接。
 
 ## 三、质量门（判「取到了全文」而不是「请求成功了」）
 
@@ -85,7 +88,7 @@ python Read/scripts/read_wechat.py x --fixture saved.html                 # 离�
 - 第 4 层：`websocket-client`（`pip install websocket-client`）+ 本机 Edge 已开远程调试端口。
 - 可选：`beautifulsoup4`（`pip install beautifulsoup4`）。缺它仍能取到正文，但 `parse_mode` 落到
   `regex-degraded`：输出的 Markdown 只有段落文本，标题层级、加粗/斜体、列表、引用、代码块围栏、
-  图片地址都不产出。要结构化正文就得装 bs4。`tests/test_read_gate.py` 覆盖 URL 与重定向白名单、HTTP 错误不补发、timeout 透传、4 MiB 响应上限、实体解码后的字数统计与验证墙判定、无 bs4 的真实节点识别与实体解码、frontmatter 安全转义、CDP 成功和异常路径清理及关闭异常隔离；Markdown 部分按「有没有 bs4」分两支断言
+  图片地址都不产出。要结构化正文就得装 bs4。`tests/test_read_gate.py` 覆盖 URL 与重定向白名单、HTTP 错误不补发、timeout 透传、响应体积上限与超限保元信息、实体解码后的字数统计与验证墙判定、无 bs4 的真实节点识别与实体解码、frontmatter 安全转义、CDP 成功和异常路径清理及关闭异常隔离；Markdown 部分按「有没有 bs4」分两支断言
   （有 bs4 判结构七项，无 bs4 判上面这条降级契约），并在日志里打印走的是哪一支。两支都不许伪装：
   没装 bs4 却报告 `parse_mode="bs4"`、降级路径凭空产出 `## ` 结构、装了 bs4 却丢掉图片映射，都报红；
   降级契约满足时是绿，但日志会写明「本机未装 bs4，结构断言不适用」，引用结果时看得见这一跑测了什么。

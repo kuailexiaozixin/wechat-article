@@ -1,5 +1,14 @@
 # CHANGELOG — wechat-article
 
+## 5.24.0（2026-12-17）Read 超大页取页修复
+
+- `Read/scripts/read_wechat.py`：`HTTP_MAX_BYTES` 由 4 MiB 提到 32 MiB——公众号页内联脚本/预加载数据常达数 MiB，旧 4 MiB 整页上限会把本可正确解析的超大正文挡在门外（把“HTTP 响应体积”误当成“正文可读性”判据）。
+- 同文件新增 `META_PREFIX_BYTES`（256 KiB）：响应超防御上限时不再丢弃整页，先读页头前缀解析 `og:title` 等元信息并随失败结果带回；使 `--yuanbao` 换源兜底的“拿到标题”条件在超大页上也能满足（此前超限路径连看都不看就丢 meta，兜底条件永远不满足）。
+- 同文件 `read()` 新增 `save_html` 参数与 `--save-html` CLI：取页失败（含未过质量门）时把最后一次拿到的 HTML 落盘，之后可用 `--fixture` 离线解析；离线路径只做解析+质量门、不受 HTTP 体积上限约束，形成“存盘→离线解析”的内建降级层，替代此前靠人肉 curl 的救场。
+- `tests/test_read_large_page.py`（离线不联网）：数 MiB 常规大页能读入并过质量门、超限页仍保留 `og:title`、`read()` 失败结果累积超限 meta、`--save-html`+`--fixture` 存盘读回、`HTTP_MAX_BYTES >= 16 MiB` 五判据；`tests/test_read_gate.py` 的响应体积上限判据改为按 `HTTP_MAX_BYTES` 常量动态取值（不再硬编码 4 MiB）。
+- `Read/SKILL.md` 与根 `SKILL.md` 同步：超大页降级路径、`--save-html` 用法、32 MiB 防御性上限（随版本以源码常量为准）、超限保元信息说明；根版本升 5.24.0。
+- 实测：4 篇 2.6–6.1 MiB 公众号文章，修复前（4 MiB）四层全拒、修复后（32 MiB）第一层 mobile-ua 即读通、正文完整（10769/9579/37570/32717 字，逐篇独立核对）。回归全量 16 判据文件 0 失败。
+
 ## 5.23.0（2026-11-27）Search/Read 可靠性与安全边界修复
 
 - `Search/scripts/yuanbao_search.py`：`-n` 名额优先保留有效微信直链；合法零命中只认真实 HTML 开始标签中的 `js-results`/`result-card` 类词元，脚本字符串与相似类名不再冒充结果容器；非法绝对日期不再被 `mktime` 归一化；链接白名单安全拒绝非法端口；`-n` 非正整数退 2，fixture 与输出文件读写失败受控退 1。

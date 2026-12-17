@@ -15,7 +15,8 @@ import urllib.request
 MIN_FULLTEXT_CHARS = 800          # 正文长度参考阈值（经验值，可 --min-chars 覆盖）；短文豁免见 __doc__
 LAYER_TRIES = 2                   # 单层最多请求次数：1 次正常 + 1 次连接类异常补发
 HTTP_MAX_PER_URL = 3 * LAYER_TRIES   # 第 1–3 层对同一个 URL 的请求上限；第 4 层走浏览器导航，不计入
-HTTP_MAX_BYTES = 4 * 1024 * 1024      # 单次 HTTP 响应最多读取 4 MiB，超限即判失败
+HTTP_MAX_BYTES = 32 * 1024 * 1024     # 单次 HTTP 响应防御性上限；公众号页内联脚本/预加载常达数 MiB，4 MiB 会误伤
+META_PREFIX_BYTES = 256 * 1024       # 超限页只读这段前缀解析 og:title 等元信息（页头足够）
 CAPTCHA_MARKERS = ("wappoc_appmsgcaptcha", "环境异常", "完成验证后即可继续访问", "验证码拦截")
 
 # UA 大版本数字刻意保留 120/124 不追稳定版（2026-12-05 调研定案）：
@@ -92,11 +93,16 @@ def http_get(url, ua, extra=None, referer=None, timeout=25, tries=LAYER_TRIES, c
             req = urllib.request.Request(url, headers=headers)
             with opener.open(req, timeout=timeout) as r:
                 raw = r.read(HTTP_MAX_BYTES + 1)
+                ct = r.headers.get("Content-Type", "")
                 if len(raw) > HTTP_MAX_BYTES:
+                    # 超限即判失败，但先用页头前缀取元信息（og:title 等在 <head>，256 KiB 足够）。
+                    # 否则失败页贡献不了标题，--yuanbao 换源兜底的条件永远不满足。
+                    prefix = _decode(raw[:META_PREFIX_BYTES], ct)
                     return {"error": "响应正文超过 %d MiB 上限（已截断，不重试）"
                             % (HTTP_MAX_BYTES // (1024 * 1024)),
-                            "final_url": r.geturl(), "layer_ua": ua[:24]}
-                return {"html": _decode(raw, r.headers.get("Content-Type", "")),
+                            "final_url": r.geturl(), "layer_ua": ua[:24],
+                            "meta": parse_meta(prefix, url)}
+                return {"html": _decode(raw, ct),
                         "final_url": r.geturl(), "layer_ua": ua[:24]}
         except urllib.error.HTTPError as e:
             return {"error": "%s: %s" % (type(e).__name__, e), "http_status": e.code}
@@ -437,13 +443,14 @@ def frontmatter(meta, layer, chars, note):
 
 
 def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=25,
-         yuanbao_fallback=False):
+         yuanbao_fallback=False, save_html=None):
     url = safe_article_url(url)
     if not url:
         return {"ok": False, "layer": None, "attempts": [], "markdown": "",
                 "note": "文章 URL 不在白名单",
                 "diag": ["[url] 已拒绝：URL 不在白名单，只允许 http(s)://mp.weixin.qq.com 文章链接，未发起请求"]}
     attempts, diag, last_meta = [], [], {}
+    last_html = ""  # 供失败后 --save-html 存盘降级：最后一次拿到但没过门的 HTML
     layers = [("1-mobile-ua", layer1), ("2-desktop-session", layer2),
               ("3-full-headers", layer3)]
     for i, (name, fn) in enumerate(layers, 1):
@@ -451,10 +458,13 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
             break
         resp = fn(url, timeout=timeout)
         if "error" in resp:
+            # 超限页可能带前缀解析出的 meta，先累积，--yuanbao 兜底才拿得到标题。
+            last_meta.update({k: v for k, v in (resp.get("meta") or {}).items() if v})
             attempts.append("%s: 网络失败 %s" % (name, resp["error"]))
             diag.append("[%s] 网络失败：%s" % (name, resp["error"]))
             continue
         attempts.append("%s: %d 字符页" % (name, len(resp["html"])))
+        last_html = resp["html"]  # 记住这层 HTML，失败时可存盘离线解析
         meta = parse_meta(resp["html"], url)
         last_meta.update({k: v for k, v in meta.items() if v})
         content_html, mode = extract_content(resp["html"])
@@ -476,6 +486,7 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
         if resp is not None:
             attempts.append("4-cdp: %d 字符页 (readyState=%s)" % (len(resp["html"]),
                                                                   resp.get("ready_state")))
+            last_html = resp["html"]  # CDP 页也留作存盘降级候选
             meta = parse_meta(resp["html"], url)
             last_meta.update({k: v for k, v in meta.items() if v})
             content_html, mode = extract_content(resp["html"])
@@ -485,8 +496,22 @@ def read(url, min_chars=MIN_FULLTEXT_CHARS, use_cdp=True, max_layer=4, timeout=2
                         "chars": chars, "note": reason, "markdown": html_to_md(content_html),
                         "attempts": attempts, "diag": diag}
             diag.append("[4-cdp] 未过质量门：%s" % reason)
+    # 失败出口：带上已累积的元信息（供兜底判定）。
+    # 离线降级：--save-html 指定时把最后一次取到的 HTML 落盘，之后可用 --fixture 离线解析；
+    # 不把 HTML 放进返回结构，避免 --json 输出几 MB 原文。
     fail = {"ok": False, "layer": None, "attempts": attempts, "diag": diag,
-            "markdown": "", "note": "四层均未取到合格正文"}
+            "markdown": "", "note": "四层均未取到合格正文", "meta": last_meta}
+    if save_html and last_html:
+        try:
+            with open(save_html, "w", encoding="utf-8") as f:
+                f.write(last_html)
+            diag.append("[save-html] 已存 %d 字符页到 %s，可改用 --fixture 离线解析"
+                        % (len(last_html), save_html))
+        except OSError as e:
+            diag.append("[save-html] 存盘失败：%s" % e)
+    elif last_html:
+        diag.append("[离线降级] 取页未过门但已拿到 %d 字符页；可用 --save-html 存盘后 "
+                    "--fixture 离线解析（超大页走这条）" % len(last_html))
     # —— 元宝换源兜底：四层全失败且拿到标题时，去元宝搜同款文章链接再试一遍 ——
     # 仅顶层调用触发（递归调用传 yuanbao_fallback=False，避免回环）；默认关闭。
     if yuanbao_fallback and last_meta.get("title"):
@@ -556,6 +581,7 @@ def main():
     ap.add_argument("--yuanbao", action="store_true",
                     help="四层失败时用标题去元宝搜索（so.qq.com 公众号频道）换源兜底，默认关")
     ap.add_argument("--fixture", help="离线解析本地已保存的文章页（不联网，回归测试用）")
+    ap.add_argument("--save-html", help="取页失败时把最后一次拿到的 HTML 存到该路径，之后可用 --fixture 离线解析（超大页降级用）")
     args = ap.parse_args()
 
     if args.fixture:
@@ -569,7 +595,7 @@ def main():
             sys.exit(1)
     else:
         r = read(args.url, args.min_chars, not args.no_cdp, args.layer, args.timeout,
-                 yuanbao_fallback=args.yuanbao)
+                 yuanbao_fallback=args.yuanbao, save_html=args.save_html)
     if r["ok"]:
         doc = frontmatter(r["meta"], r["layer"], r["chars"], r["note"]) + \
             "# %s\n\n%s" % (r["meta"]["title"] or "(无标题)", r["markdown"])
@@ -600,7 +626,8 @@ def main():
             print("LAYER %s · 正文 %d 字 · 解析 %s" % (r["layer"], r["chars"], r["parse_mode"]),
                   file=sys.stderr)
         else:
-            print("FAIL 四层均未取到合格正文——按 Read/references/cdp-edge.md 确认 Edge 调试端口，"
+            print("FAIL 四层均未取到合格正文——超大页可用 --save-html <路径> 存盘后 "
+                  "--fixture 离线解析；或按 Read/references/cdp-edge.md 确认 Edge 调试端口，"
                   "或加 --yuanbao 用标题去元宝换源、或改用 Search/ 换来源；勿对本 URL 继续重试。",
                   file=sys.stderr)
     sys.exit(0 if r["ok"] else 1)
